@@ -27,6 +27,65 @@ pub struct AudioCue {
 }
 
 @repr(C) @derive(Copy)
+pub struct SceneHeader {
+    pub cam_x: f32
+    pub cam_y: f32
+    pub cam_z: f32
+    pub bend_x: f32
+    pub bend_y: f32
+    pub shake_t: f32
+    pub flash_t: f32
+    pub time: f32
+    pub runner_x: f32
+    pub runner_y: f32
+    pub runner_z: f32
+    pub runner_vy: f32
+    pub ground_y: f32
+    pub anim_phase: f32
+    pub roll_progress: f32
+    pub lane_lean: f32
+    pub motor_state: u32
+    pub selected_char: u32
+    pub selected_board: u32
+    pub enter_run_t: f32
+    pub speed: f32
+    pub board_t: f32
+    pub jetpack_t: f32
+    pub sneakers_t: f32
+    pub magnet_t: f32
+    pub double_score_t: f32
+    pub shield_t: f32
+    pub pogo_t: f32
+    pub stumble_t: f32
+    pub coin_sparkle_t: f32
+    pub chaser_x: f32
+    pub chaser_y: f32
+    pub chaser_z: f32
+    pub chaser_dist: f32
+    pub chaser_visible: u32
+    pub screen: u32
+    pub city: u32
+    pub mode: u32
+    pub item_count: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct SceneItem {
+    pub category: u32   // 0=Obstacle, 1=Coin, 2=Pickup, 3=Particle
+    pub kind: u32       // enum ordinal within category
+    pub variant: u32    // obstacle color_variant or next word letter ASCII
+    pub flags: u32      // bit0=revealed, bit1=sky, bit2=moving
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub w: f32
+    pub h: f32
+    pub len: f32
+    pub extra: f32      // speed_factor or particle life ratio
+    pub color: u32      // particle ARGB
+}
+
+@repr(C) @derive(Copy)
 pub struct HudState {
     pub screen: u32
     pub mode: u32

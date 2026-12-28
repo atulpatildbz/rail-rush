@@ -18,6 +18,51 @@ public final class NativeBridge {
     public static final int AUDIO_CUE_BYTES = 16;
     public static final int HUD_STATE_BYTES = 252;
     public static final int SAVE_PROFILE_BYTES = 104;
+    public static final int SCENE_HEADER_BYTES = 156;
+    public static final int SCENE_ITEM_BYTES = 48;
+
+    // SceneItem categories
+    public static final int SCENE_CAT_OBSTACLE = 0;
+    public static final int SCENE_CAT_COIN = 1;
+    public static final int SCENE_CAT_PICKUP = 2;
+    public static final int SCENE_CAT_PARTICLE = 3;
+
+    // Motor state codes (matches subway_core.motor_state_code)
+    public static final int MOTOR_IDLE = 0;
+    public static final int MOTOR_RUNNING = 1;
+    public static final int MOTOR_JUMPING = 2;
+    public static final int MOTOR_FALLING = 3;
+    public static final int MOTOR_DIVING = 4;
+    public static final int MOTOR_ROLLING = 5;
+    public static final int MOTOR_FLYING = 6;
+    public static final int MOTOR_POGO = 7;
+    public static final int MOTOR_DEAD = 8;
+
+    // Obstacle kind codes (matches subway_core.obstacle_kind_code)
+    public static final int OBS_STATIC_TRAIN = 0;
+    public static final int OBS_MOVING_TRAIN = 1;
+    public static final int OBS_RAMP = 2;
+    public static final int OBS_LOW_BARRIER = 3;
+    public static final int OBS_HIGH_BARRIER = 4;
+    public static final int OBS_FULL_BARRIER = 5;
+    public static final int OBS_BUSH = 6;
+    public static final int OBS_PILLAR = 7;
+    public static final int OBS_TUNNEL_WALL = 8;
+    public static final int OBS_MYSTERY_HURDLE = 9;
+
+    // Pickup kind codes (matches subway_core.pickup_kind_code)
+    public static final int PICKUP_COIN = 0;
+    public static final int PICKUP_KEY = 1;
+    public static final int PICKUP_MAGNET = 2;
+    public static final int PICKUP_DOUBLE_SCORE = 3;
+    public static final int PICKUP_SNEAKERS = 4;
+    public static final int PICKUP_JETPACK = 5;
+    public static final int PICKUP_POGO = 6;
+    public static final int PICKUP_MYSTERY_POWERUP = 7;
+    public static final int PICKUP_SHIELD = 8;
+    public static final int PICKUP_MYSTERY_BOX = 9;
+    public static final int PICKUP_DAILY_LETTER = 10;
+    public static final int PICKUP_TIME_BONUS = 11;
 
     // Screen IDs
     public static final int SCREEN_HOME = 0;
@@ -104,9 +149,99 @@ public final class NativeBridge {
     public static native int nativeCopyTris(long handle, ByteBuffer directBuf, int maxTris);
     public static native int nativeCopyAudio(long handle, ByteBuffer directBuf, int maxCues);
     public static native int nativeHud(long handle, ByteBuffer directBuf);
+    public static native int nativeSceneHeader(long handle, ByteBuffer directBuf);
+    public static native int nativeCopyScene(long handle, ByteBuffer directBuf, int maxItems);
     public static native int nativeSaveState(long handle, ByteBuffer directBuf);
     public static native int nativeLoadState(long handle, ByteBuffer directBuf);
     public static native long nativeSimHash(long handle);
+
+    /**
+     * Exact 156-byte little-endian reader for subway_core_SceneHeader.
+     */
+    public static final class SceneHeader {
+        public float camX;
+        public float camY;
+        public float camZ;
+        public float bendX;
+        public float bendY;
+        public float shakeT;
+        public float flashT;
+        public float time;
+        public float runnerX;
+        public float runnerY;
+        public float runnerZ;
+        public float runnerVy;
+        public float groundY;
+        public float animPhase;
+        public float rollProgress;
+        public float laneLean;
+        public int motorState;
+        public int selectedChar;
+        public int selectedBoard;
+        public float enterRunT;
+        public float speed;
+        public float boardT;
+        public float jetpackT;
+        public float sneakersT;
+        public float magnetT;
+        public float doubleScoreT;
+        public float shieldT;
+        public float pogoT;
+        public float stumbleT;
+        public float coinSparkleT;
+        public float chaserX;
+        public float chaserY;
+        public float chaserZ;
+        public float chaserDist;
+        public int chaserVisible;
+        public int screen;
+        public int city;
+        public int mode;
+        public int itemCount;
+
+        public void readFrom(ByteBuffer buf) {
+            buf.order(ByteOrder.LITTLE_ENDIAN);
+            camX = buf.getFloat(0);
+            camY = buf.getFloat(4);
+            camZ = buf.getFloat(8);
+            bendX = buf.getFloat(12);
+            bendY = buf.getFloat(16);
+            shakeT = buf.getFloat(20);
+            flashT = buf.getFloat(24);
+            time = buf.getFloat(28);
+            runnerX = buf.getFloat(32);
+            runnerY = buf.getFloat(36);
+            runnerZ = buf.getFloat(40);
+            runnerVy = buf.getFloat(44);
+            groundY = buf.getFloat(48);
+            animPhase = buf.getFloat(52);
+            rollProgress = buf.getFloat(56);
+            laneLean = buf.getFloat(60);
+            motorState = buf.getInt(64);
+            selectedChar = buf.getInt(68);
+            selectedBoard = buf.getInt(72);
+            enterRunT = buf.getFloat(76);
+            speed = buf.getFloat(80);
+            boardT = buf.getFloat(84);
+            jetpackT = buf.getFloat(88);
+            sneakersT = buf.getFloat(92);
+            magnetT = buf.getFloat(96);
+            doubleScoreT = buf.getFloat(100);
+            shieldT = buf.getFloat(104);
+            pogoT = buf.getFloat(108);
+            stumbleT = buf.getFloat(112);
+            coinSparkleT = buf.getFloat(116);
+            chaserX = buf.getFloat(120);
+            chaserY = buf.getFloat(124);
+            chaserZ = buf.getFloat(128);
+            chaserDist = buf.getFloat(132);
+            chaserVisible = buf.getInt(136);
+            screen = buf.getInt(140);
+            city = buf.getInt(144);
+            mode = buf.getInt(148);
+            itemCount = buf.getInt(152);
+        }
+    }
 
     /**
      * Exact 252-byte little-endian reader for subway_core_HudState.

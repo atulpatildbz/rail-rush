@@ -68,6 +68,24 @@ pub fn hud(handle: u64, mut out: subway_core.HudState) -> u32 {
     } ?? 0u32
 }
 
+@export("subway_scene_header")
+pub fn scene_header(handle: u64, mut out: subway_core.SceneHeader) -> u32 {
+    std.hot.try_with_box<subway_core.Game, u32>(handle) { g =>
+        out = subway_core.scene_header(g)
+        1u32
+    } ?? 0u32
+}
+
+@export("subway_copy_scene")
+pub fn copy_scene(handle: u64, mut out: [subway_core.SceneItem]) -> u32 {
+    std.hot.try_with_box<subway_core.Game, u32>(handle) { g =>
+        let items = subway_core.build_scene_items(g)
+        let n = std.num.min(items.len(), out.len())
+        for i in 0..n { out[i] = items[i] }
+        n.to_u32()
+    } ?? 0u32
+}
+
 @export("subway_save_state")
 pub fn save_state(handle: u64, mut out: subway_core.SaveProfile) -> u32 {
     std.hot.try_with_box<subway_core.Game, u32>(handle) { g =>

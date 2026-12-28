@@ -208,6 +208,154 @@ pub fn hud(g: Game) -> HudState {
     }
 }
 
+priv fn motor_state_code(m: MotorState) -> u32 {
+    match m {
+        MotorState.Idle => 0u32
+        MotorState.Running => 1u32
+        MotorState.Jumping => 2u32
+        MotorState.Falling => 3u32
+        MotorState.Diving => 4u32
+        MotorState.Rolling => 5u32
+        MotorState.Flying => 6u32
+        MotorState.Pogo => 7u32
+        MotorState.Dead => 8u32
+    }
+}
+
+priv fn obstacle_kind_code(k: ObstacleKind) -> u32 {
+    match k {
+        ObstacleKind.StaticTrain => 0u32
+        ObstacleKind.MovingTrain => 1u32
+        ObstacleKind.Ramp => 2u32
+        ObstacleKind.LowBarrier => 3u32
+        ObstacleKind.HighBarrier => 4u32
+        ObstacleKind.FullBarrier => 5u32
+        ObstacleKind.Bush => 6u32
+        ObstacleKind.Pillar => 7u32
+        ObstacleKind.TunnelWall => 8u32
+        ObstacleKind.MysteryHurdle => 9u32
+    }
+}
+
+priv fn pickup_kind_code(k: PickupKind) -> u32 {
+    match k {
+        PickupKind.Coin => 0u32
+        PickupKind.Key => 1u32
+        PickupKind.Magnet => 2u32
+        PickupKind.DoubleScore => 3u32
+        PickupKind.Sneakers => 4u32
+        PickupKind.Jetpack => 5u32
+        PickupKind.PogoStick => 6u32
+        PickupKind.MysteryPowerup => 7u32
+        PickupKind.Shield => 8u32
+        PickupKind.MysteryBox => 9u32
+        PickupKind.DailyLetter => 10u32
+        PickupKind.TimeBonus => 11u32
+    }
+}
+
+pub fn scene_header(g: Game) -> SceneHeader {
+    let home = g.screen == SCREEN_HOME || g.screen >= SCREEN_SHOP
+    let t = if home { g.menu_time } else { g.elapsed_run_time.to_f32() }
+    let lane_lean = if g.lane_changing {
+        std.num.clamp((lane_center_x(g.target_lane) - g.x) / LANE_WIDTH, -1.0f32, 1.0f32)
+    } else {
+        0.0f32
+    }
+    let roll_prog = if g.roll_t > 0.0f32 {
+        std.num.clamp(1.0f32 - g.roll_t / ROLL_DURATION, 0.0f32, 1.0f32)
+    } else {
+        0.0f32
+    }
+    let chaser_vis = if g.motor_state == MotorState.Dead
+        || g.screen == SCREEN_ENTER_RUN
+        || (g.chaser_dist < 28.0f32 && (g.stumble_t > 0.0f32 || g.elapsed_run_time < 4.5f64))
+    { 1u32 } else { 0u32 }
+    let eye_z = g.cam_z
+    let count = 0u32
+    for i in 0..g.obstacles.len() {
+        let o = g.obstacles[i]
+        if o.active && o.z + o.length > eye_z - 30.0f32 && o.z < eye_z + 1150.0f32 { count += 1u32 }
+    }
+    for i in 0..g.coins.len() {
+        let c = g.coins[i]
+        if !c.collected && c.z > eye_z - 10.0f32 && c.z < eye_z + 950.0f32 { count += 1u32 }
+    }
+    for i in 0..g.pickups.len() {
+        let p = g.pickups[i]
+        if !p.collected && p.z > eye_z - 10.0f32 && p.z < eye_z + 950.0f32 { count += 1u32 }
+    }
+    for i in 0..g.particles.len() {
+        let pt = g.particles[i]
+        if pt.life > 0.0f32 && pt.z > eye_z - 10.0f32 { count += 1u32 }
+    }
+    SceneHeader {
+        cam_x: g.cam_x, cam_y: g.cam_y, cam_z: g.cam_z
+        bend_x: g.bend_x, bend_y: g.bend_y, shake_t: g.shake_t, flash_t: g.flash_t, time: t
+        runner_x: g.x, runner_y: g.y, runner_z: g.z, runner_vy: g.vy, ground_y: g.ground_y
+        anim_phase: g.anim_phase, roll_progress: roll_prog, lane_lean: lane_lean
+        motor_state: motor_state_code(g.motor_state)
+        selected_char: g.profile.selected_char, selected_board: g.profile.selected_board
+        enter_run_t: g.enter_run_t, speed: g.speed
+        board_t: g.board_t, jetpack_t: g.jetpack_t, sneakers_t: g.sneakers_t
+        magnet_t: g.magnet_t, double_score_t: g.double_score_t, shield_t: g.shield_t
+        pogo_t: g.pogo_t, stumble_t: g.stumble_t, coin_sparkle_t: g.coin_pitch_timer
+        chaser_x: g.chaser_x, chaser_y: g.chaser_y, chaser_z: g.z - g.chaser_dist
+        chaser_dist: g.chaser_dist, chaser_visible: chaser_vis
+        screen: g.screen, city: g.profile.selected_city, mode: g.profile.selected_mode
+        item_count: count
+    }
+}
+
+pub fn build_scene_items(g: Game) -> Vec<SceneItem> {
+    let items: Vec<SceneItem> = Vec.with_capacity(256u64)
+    let eye_z = g.cam_z
+    let word = daily_word(g.profile.word_streak)
+    let next_ix = std.num.min(letters_found(g.profile.word_mask).to_u64(), word.len() - 1u64)
+    let next_letter = word.byte(next_ix).to_u32()
+
+    for i in 0..g.obstacles.len() {
+        let o = g.obstacles[i]
+        if !o.active || o.z + o.length <= eye_z - 30.0f32 || o.z >= eye_z + 1150.0f32 { continue }
+        let fl = (if o.revealed { 1u32 } else { 0u32 }) | (if o.kind == ObstacleKind.MovingTrain { 4u32 } else { 0u32 })
+        items.push(SceneItem {
+            category: 0u32, kind: obstacle_kind_code(o.kind), variant: o.color_variant, flags: fl
+            x: o.x, y: o.y, z: o.z, w: o.width, h: o.height, len: o.length
+            extra: o.speed_factor, color: 0u32
+        })
+    }
+    for i in 0..g.coins.len() {
+        let c = g.coins[i]
+        if c.collected || c.z <= eye_z - 10.0f32 || c.z >= eye_z + 950.0f32 { continue }
+        items.push(SceneItem {
+            category: 1u32, kind: 0u32, variant: 0u32, flags: if c.sky { 2u32 } else { 0u32 }
+            x: c.x, y: c.y, z: c.z, w: 3.0f32, h: 3.0f32, len: 1.0f32
+            extra: 0.0f32, color: 0xFFFFD835u32
+        })
+    }
+    for i in 0..g.pickups.len() {
+        let p = g.pickups[i]
+        if p.collected || p.z <= eye_z - 10.0f32 || p.z >= eye_z + 950.0f32 { continue }
+        let v = if p.kind == PickupKind.DailyLetter { next_letter } else { 0u32 }
+        items.push(SceneItem {
+            category: 2u32, kind: pickup_kind_code(p.kind), variant: v, flags: 0u32
+            x: p.x, y: p.y, z: p.z, w: 6.0f32, h: 6.0f32, len: 6.0f32
+            extra: 0.0f32, color: 0u32
+        })
+    }
+    for i in 0..g.particles.len() {
+        let pt = g.particles[i]
+        if pt.life <= 0.0f32 || pt.z <= eye_z - 10.0f32 { continue }
+        let ratio = std.num.clamp(pt.life / std.num.max(pt.max_life, 0.001f32), 0.0f32, 1.0f32)
+        items.push(SceneItem {
+            category: 3u32, kind: 0u32, variant: 0u32, flags: 0u32
+            x: pt.x, y: pt.y, z: pt.z, w: pt.size, h: pt.size, len: pt.size
+            extra: ratio, color: pt.color
+        })
+    }
+    items
+}
+
 priv fn mix(h: u64, v: u64) -> u64 {
     let x = (h ^ v).wrapping_mul(0x0000_0100_0000_01B3u64)
     x ^ (x >> 29u64)

@@ -124,6 +124,42 @@ Java_com_railrush_app_NativeBridge_nativeHud(
 }
 
 JNIEXPORT jint JNICALL
+Java_com_railrush_app_NativeBridge_nativeSceneHeader(
+    JNIEnv *env, jclass cls, jlong handle, jobject direct_buf
+) {
+    (void)cls;
+    ensure_blood_thread();
+    if (direct_buf == NULL) {
+        return 0;
+    }
+    void *ptr = (*env)->GetDirectBufferAddress(env, direct_buf);
+    jlong cap = (*env)->GetDirectBufferCapacity(env, direct_buf);
+    if (ptr == NULL || cap < (jlong)sizeof(subway_core_SceneHeader)) {
+        return 0;
+    }
+    return (jint)subway_scene_header((uint64_t)handle, (subway_core_SceneHeader *)ptr);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_railrush_app_NativeBridge_nativeCopyScene(
+    JNIEnv *env, jclass cls, jlong handle, jobject direct_buf, jint max_items
+) {
+    (void)cls;
+    ensure_blood_thread();
+    if (direct_buf == NULL || max_items <= 0) {
+        return 0;
+    }
+    void *ptr = (*env)->GetDirectBufferAddress(env, direct_buf);
+    jlong cap = (*env)->GetDirectBufferCapacity(env, direct_buf);
+    if (ptr == NULL || cap < (jlong)sizeof(subway_core_SceneItem)) {
+        return 0;
+    }
+    size_t cap_items = (size_t)cap / sizeof(subway_core_SceneItem);
+    size_t count = (size_t)max_items < cap_items ? (size_t)max_items : cap_items;
+    return (jint)subway_copy_scene((uint64_t)handle, (subway_core_SceneItem *)ptr, count);
+}
+
+JNIEXPORT jint JNICALL
 Java_com_railrush_app_NativeBridge_nativeSaveState(
     JNIEnv *env, jclass cls, jlong handle, jobject direct_buf
 ) {

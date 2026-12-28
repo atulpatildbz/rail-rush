@@ -15,6 +15,8 @@ Package {
             "subway_copy_tris"
             "subway_copy_audio"
             "subway_hud"
+            "subway_scene_header"
+            "subway_copy_scene"
             "subway_save_state"
             "subway_load_state"
             "subway_sim_hash"

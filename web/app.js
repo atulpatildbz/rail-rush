@@ -1,8 +1,10 @@
+import { renderer } from './gl3d.js'
+
 const canvas = document.querySelector('#scene')
 const ui = document.querySelector('#ui')
 const notice = document.querySelector('#notice')
 const profileKey = 'rail-rush.profile.v1'
-const triangleCapacity = 8192, cueCapacity = 64
+const cueCapacity = 64, headerWords = 39, itemWords = 12
 const fmt = n => n.toLocaleString('en-US')
 let toastTimer
 function toast(message) {
@@ -20,7 +22,7 @@ async function loadEngine() {
       if (!response.ok) throw Error(path + ' returned ' + response.status)
       const {instance} = await WebAssembly.instantiate(await response.arrayBuffer(), {})
       const e = instance.exports
-      if (!e.subway_save_state || !e.subway_ui_action) throw Error('Outdated Rail Rush build')
+      if (!e.subway_save_state || !e.subway_ui_action || !e.subway_scene_header || !e.subway_copy_scene) throw Error('Outdated Rail Rush build')
       e.__wasm_call_ctors?.()
       return e
     } catch (err) { failure = err }
@@ -34,7 +36,9 @@ class Engine {
     this.e = e
     this.h = e.subway_create()
     const alloc = size => e.blood_alloc(size, 16) >>> 0
-    this.tris = alloc(40 * triangleCapacity)
+    this.header = alloc(4 * headerWords)
+    this.capacity = 512
+    this.items = alloc(4 * itemWords * this.capacity)
     this.audio = alloc(16 * cueCapacity)
     this.hud = alloc(252)
     this.save = alloc(104)
@@ -56,7 +60,10 @@ class Engine {
     this.buffer = buffer
     this.u = new Uint32Array(buffer, this.hud, 63)
     this.f = new Float32Array(buffer, this.hud, 63)
-    this.mesh = new Uint8Array(buffer, this.tris, 40 * triangleCapacity)
+    this.scene = new Float32Array(buffer, this.header, headerWords)
+    this.state = new Uint32Array(buffer, this.header, headerWords)
+    this.objects = new Float32Array(buffer, this.items, itemWords * this.capacity)
+    this.kinds = new Uint32Array(buffer, this.items, itemWords * this.capacity)
     this.cues = new Uint32Array(buffer, this.audio, 4 * cueCapacity)
     this.mix = new Float32Array(buffer, this.audio, 4 * cueCapacity)
     this.profile = new Uint8Array(buffer, this.save, 104)
@@ -74,63 +81,21 @@ class Engine {
   tick(dt) {
     const {e,h} = this
     e.subway_step(h, dt)
-    this.count = e.subway_copy_tris(h, this.tris, triangleCapacity) >>> 0
+    e.subway_scene_header(h, this.header)
+    this.views()
+    if (this.state[38] > this.capacity) {
+      const oldSize = this.capacity * itemWords * 4
+      this.capacity = this.state[38] * 2
+      const size = 4 * itemWords * this.capacity
+      const previous = this.items
+      this.items = e.blood_alloc(size, 16) >>> 0
+      e.blood_free(previous, oldSize)
+      this.buffer = null
+      this.views()
+    }
+    this.count = e.subway_copy_scene(h, this.items, this.capacity) >>> 0
     this.cueCount = e.subway_copy_audio(h, this.audio, cueCapacity) >>> 0
     this.read()
-  }
-}
-
-// One instance per ABI triangle. There is no per-vertex JavaScript conversion.
-function renderer(gl) {
-  const program = gl.createProgram()
-  function shader(kind, source) {
-    const sh = gl.createShader(kind)
-    gl.shaderSource(sh, source)
-    gl.compileShader(sh)
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(sh))
-    gl.attachShader(program, sh)
-    gl.deleteShader(sh)
-  }
-  shader(gl.VERTEX_SHADER, `#version 300 es
-    precision highp float;
-    precision highp int;
-    layout(location=0) in vec2 a;
-    layout(location=1) in vec2 b;
-    layout(location=2) in vec2 c;
-    layout(location=3) in uvec3 argb;
-    uniform vec2 viewport;
-    out vec4 tint;
-    void main() {
-      vec2 p = gl_VertexID==0 ? a : (gl_VertexID==1 ? b : c);
-      gl_Position = vec4(p / viewport * vec2(2.,-2.) + vec2(-1.,1.),0.,1.);
-      uint v = argb[gl_VertexID];
-      tint = vec4((v>>16u)&255u,(v>>8u)&255u,v&255u,v>>24u) / 255.;
-    }`)
-  shader(gl.FRAGMENT_SHADER, `#version 300 es
-    precision highp float;
-    in vec4 tint;
-    out vec4 pixel;
-    void main() { pixel = tint; }`)
-  gl.linkProgram(program)
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program))
-  gl.useProgram(program)
-  const view = gl.getUniformLocation(program, 'viewport')
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
-  gl.bufferData(gl.ARRAY_BUFFER, 40 * triangleCapacity, gl.DYNAMIC_DRAW)
-  for (let i=0; i<4; i++) {
-    gl.enableVertexAttribArray(i)
-    if (i<3) gl.vertexAttribPointer(i,2,gl.FLOAT,false,40,i*8)
-    else gl.vertexAttribIPointer(i,3,gl.UNSIGNED_INT,40,24)
-    gl.vertexAttribDivisor(i,1)
-  }
-  gl.enable(gl.BLEND)
-  gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA)
-  return game => {
-    gl.viewport(0,0,canvas.width,canvas.height)
-    gl.uniform2f(view, canvas.width, canvas.height)
-    if (!game.count) return
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, game.mesh, 0, 40 * game.count)
-    gl.drawArraysInstanced(gl.TRIANGLES,0,3,game.count)
   }
 }
 
@@ -663,7 +628,7 @@ function controls(game,synth) {
 
 async function start() {
   const game=new Engine(await loadEngine())
-  const gl=canvas.getContext('webgl2',{antialias:true,alpha:false,depth:false,stencil:false})
+  const gl=canvas.getContext('webgl2',{antialias:true,alpha:false,depth:true,stencil:false,powerPreference:'high-performance'})
   if (!gl) throw Error('WebGL2 is required to play Rail Rush.')
   let draw=renderer(gl)
   const synth=new Synth()
@@ -672,7 +637,7 @@ async function start() {
   canvas.addEventListener('webglcontextrestored',()=>{draw=renderer(gl)})
   let last=performance.now()
   const frame=now=>{
-    const ratio=window.devicePixelRatio || 1
+    const ratio=Math.min(window.devicePixelRatio || 1,2)
     const w=Math.max(1,Math.round(canvas.clientWidth*ratio)), h=Math.max(1,Math.round(canvas.clientHeight*ratio))
     if (canvas.width!==w || canvas.height!==h || screen===-1) {
       canvas.width=w

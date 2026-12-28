@@ -32,12 +32,7 @@ blood build subway_wasm \
   --emit-header build/web/subway_wasm.h \
   -o build/web/subway_wasm.wasm
 
-if [ -f web/index.html ]; then
-  cp web/index.html build/web/index.html
-fi
-if [ -f web/app.js ]; then
-  cp web/app.js build/web/app.js
-fi
+cp web/*.html web/*.js build/web/ 2>/dev/null || true
 ls -lh build/web/subway_wasm.wasm build/web/subway_wasm.h
 
 echo "=== [4/4] Building Android ARM64 native libs & signed APK ==="
