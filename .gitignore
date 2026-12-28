@@ -1,0 +1,9 @@
+# Reference binaries & extracted analysis artifacts (never commit)
+reference/
+docs/re-*.md
+
+# Local build outputs & keystores
+build/
+*.keystore
+.DS_Store
+.blood/

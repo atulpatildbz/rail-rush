@@ -1,0 +1,408 @@
+namespace subway_core
+
+// =============================================================================
+// Shared Cross-Platform C-ABI & Engine Data Types
+// =============================================================================
+
+@repr(C) @derive(Copy)
+pub struct RenderTri {
+    pub ax: f32
+    pub ay: f32
+    pub bx: f32
+    pub by: f32
+    pub cx: f32
+    pub cy: f32
+    pub color_a: u32   // 0xAARRGGBB sRGB
+    pub color_b: u32
+    pub color_c: u32
+    pub flags: u32     // 0 = AA silhouette, 56 = TRI_SHARP_AB|BC|CA
+}
+
+@repr(C) @derive(Copy)
+pub struct AudioCue {
+    pub kind: u32
+    pub pitch_step: u32
+    pub volume: f32
+    pub pan: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct HudState {
+    pub screen: u32
+    pub mode: u32
+    pub city: u32
+    pub score: u32
+    pub high_score: u32
+    pub run_coins: u32
+    pub total_coins: u32
+    pub keys: u32
+    pub hoverboards: u32
+    pub headstarts: u32
+    pub score_boosters: u32
+    pub mystery_boxes_queued: u32
+    pub total_multiplier: u32
+    pub base_multiplier: u32
+    pub speed: f32
+    pub distance_m: u32
+    pub lane: i32
+    pub tri_count: u32
+    pub audio_count: u32
+    pub countdown_t: f32
+    pub save_me_t: f32
+    pub save_me_key_cost: u32
+    pub booster_offer_t: f32
+    pub time_attack_left: f32
+    pub jetpack_t: f32
+    pub jetpack_max: f32
+    pub sneakers_t: f32
+    pub sneakers_max: f32
+    pub magnet_t: f32
+    pub magnet_max: f32
+    pub double_score_t: f32
+    pub double_score_max: f32
+    pub board_t: f32
+    pub board_cd: f32
+    pub shield_t: f32
+    pub pogo_t: f32
+    pub stumble_t: f32
+    pub selected_char: u32
+    pub selected_board: u32
+    pub owned_chars_mask: u32
+    pub owned_boards_mask: u32
+    pub headstart_tier_used: u32
+    pub score_booster_tier_used: u32
+    pub mission_set: u32
+    pub mission_done_mask: u32
+    pub m0_prog: u32
+    pub m0_goal: u32
+    pub m1_prog: u32
+    pub m1_goal: u32
+    pub m2_prog: u32
+    pub m2_goal: u32
+    pub word_mask: u32
+    pub word_len: u32
+    pub word_streak: u32
+    pub upg_jetpack: u32
+    pub upg_sneakers: u32
+    pub upg_magnet: u32
+    pub upg_double: u32
+    pub new_high_score: u32
+    pub sfx_enabled: u32
+    pub music_enabled: u32
+    pub last_box_reward_kind: u32
+    pub last_box_reward_amt: u32
+}
+
+// Persistent profile save struct (flat @repr(C) for trivial localStorage / file persistence)
+@repr(C) @derive(Copy)
+pub struct SaveProfile {
+    pub version: u32 = 1u32
+    pub high_score: u32 = 0u32
+    pub total_coins: u32 = 1500u32
+    pub keys: u32 = 5u32
+    pub hoverboards: u32 = 5u32
+    pub headstarts: u32 = 2u32
+    pub score_boosters: u32 = 2u32
+    pub selected_char: u32 = 0u32
+    pub selected_board: u32 = 0u32
+    pub owned_chars_mask: u32 = 1u32
+    pub owned_boards_mask: u32 = 1u32
+    pub selected_city: u32 = 0u32
+    pub selected_mode: u32 = 0u32
+    pub upg_jetpack: u32 = 0u32
+    pub upg_sneakers: u32 = 0u32
+    pub upg_magnet: u32 = 0u32
+    pub upg_double: u32 = 0u32
+    pub mission_set: u32 = 1u32
+    pub m0_prog: u32 = 0u32
+    pub m1_prog: u32 = 0u32
+    pub m2_prog: u32 = 0u32
+    pub word_mask: u32 = 0u32
+    pub word_streak: u32 = 0u32
+    pub total_runs: u32 = 0u32
+    pub sfx_enabled: u32 = 1u32
+    pub music_enabled: u32 = 1u32
+}
+
+@derive(Copy, Eq)
+pub enum MotorState {
+    Idle
+    Running
+    Jumping
+    Falling
+    Diving
+    Rolling
+    Flying
+    Pogo
+    Dead
+}
+
+@derive(Copy, Eq)
+pub enum StumbleState {
+    Normal
+    Stumbling
+    StumblingToDeath
+    Killed
+    Invincible
+    Reviving
+}
+
+@derive(Copy, Eq)
+pub enum BoardPower {
+    None
+    SuperJump
+    StayLow
+    SuperSpeed
+    Speed
+    DoubleJump
+    SmoothDrift
+    ZapSideways
+}
+
+@derive(Copy, Eq)
+pub enum ObstacleKind {
+    StaticTrain
+    MovingTrain
+    Ramp
+    LowBarrier
+    HighBarrier
+    FullBarrier
+    Bush
+    Pillar
+    TunnelWall
+    MysteryHurdle
+}
+
+@derive(Copy, Eq)
+pub enum PickupKind {
+    Coin
+    Key
+    Magnet
+    DoubleScore
+    Sneakers
+    Jetpack
+    PogoStick
+    MysteryPowerup
+    Shield
+    MysteryBox
+    DailyLetter
+    TimeBonus
+}
+
+@derive(Copy)
+pub struct Obstacle {
+    pub id: u32
+    pub kind: ObstacleKind
+    pub lane: i32          // -1, 0, +1
+    pub x: f32
+    pub y: f32             // bottom y
+    pub z: f32             // front z (minimum z)
+    pub width: f32
+    pub height: f32
+    pub length: f32        // extends from z to z + length
+    pub authored_z: f32    // for moving trains: contact z at authored point
+    pub speed_factor: f32  // 0.0 for static, 0.5/1.0/1.5/2.0 for moving trains
+    pub color_variant: u32
+    pub active: bool
+    pub hit_this_lane_change: bool
+    pub cleared_by_player: bool
+    pub revealed: bool     // for MysteryHurdles mode
+}
+
+@derive(Copy)
+pub struct Coin {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub collected: bool
+    pub sky: bool
+}
+
+@derive(Copy)
+pub struct Pickup {
+    pub kind: PickupKind
+    pub lane: i32
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub collected: bool
+}
+
+@derive(Copy)
+pub struct Particle {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub vx: f32
+    pub vy: f32
+    pub vz: f32
+    pub size: f32
+    pub life: f32
+    pub max_life: f32
+    pub color: u32
+}
+
+@derive(Copy)
+pub struct InputBuffer {
+    pub action: u32 = 0u32
+    pub ttl: f32 = 0.0f32
+}
+
+pub struct Game {
+    // Persistent profile
+    pub profile: SaveProfile = SaveProfile {}
+
+    // Viewport
+    pub viewport_w: f32 = 480.0f32
+    pub viewport_h: f32 = 800.0f32
+
+    // Screen & run lifecycle
+    pub screen: u32 = 0u32
+    pub enter_run_t: f32 = 0.0f32
+    pub countdown_t: f32 = 0.0f32
+    pub save_me_t: f32 = 0.0f32
+    pub revives_this_run: u32 = 0u32
+    pub booster_offer_t: f32 = 0.0f32
+    pub time_attack_left: f32 = 60.0f32
+    pub accumulator: f32 = 0.0f32
+    pub rng_state: u64 = 0x5EED_CAFE_1234_5678u64
+    pub sim_ticks: u64 = 0u64
+
+    // Run progress & score (f64 for exact precision)
+    pub elapsed_run_time: f64 = 0.0f64
+    pub total_distance: f64 = 0.0f64
+    pub score_f64: f64 = 0.0f64
+    pub run_coins: u32 = 0u32
+    pub run_jumps: u32 = 0u32
+    pub run_rolls: u32 = 0u32
+    pub run_barriers_dodged: u32 = 0u32
+    pub run_boards_used: u32 = 0u32
+    pub run_powerups_picked: u32 = 0u32
+    pub run_stumbles: u32 = 0u32
+    pub run_trains_landed: u32 = 0u32
+    pub new_high_score: bool = false
+    pub mystery_boxes_queued: u32 = 0u32
+    pub last_box_reward_kind: u32 = 0u32
+    pub last_box_reward_amt: u32 = 0u32
+    pub coin_pitch_step: u32 = 0u32
+    pub coin_pitch_timer: f32 = 0.0f32
+
+    // Speed & Runner Motor
+    pub speed: f32 = 140.0f32
+    pub base_speed_target: f32 = 140.0f32
+    pub motor_state: MotorState = MotorState.Idle
+    pub x: f32 = 0.0f32
+    pub y: f32 = 0.0f32
+    pub z: f32 = 0.0f32
+    pub vy: f32 = 0.0f32
+    pub ground_y: f32 = 0.0f32
+    pub on_train_top: bool = false
+    pub grounded: bool = true
+    pub coyote_t: f32 = 0.0f32
+    pub jump_count: u32 = 0u32
+    pub glide_t: f32 = 0.0f32
+    pub roll_t: f32 = 0.0f32
+    pub anim_phase: f32 = 0.0f32
+
+    // Lanes
+    pub lane: i32 = 0i32
+    pub source_lane: i32 = 0i32
+    pub target_lane: i32 = 0i32
+    pub lane_changing: bool = false
+    pub lane_t: f32 = 0.0f32
+    pub lane_duration: f32 = 0.27f32
+    pub lane_start_z: f32 = 0.0f32
+    pub boundary_stumbled_dir: i32 = 0i32
+
+    // Input buffer
+    pub input_buf: InputBuffer = InputBuffer {}
+    pub last_tap_time: f32 = -10.0f32
+
+    // Stumble & Pursuer
+    pub stumble_state: StumbleState = StumbleState.Normal
+    pub stumble_t: f32 = 0.0f32
+    pub stumble_group: u32 = 0u32
+    pub death_delay_t: f32 = 0.0f32
+    pub revive_grace_t: f32 = 0.0f32
+    pub chaser_dist: f32 = 30.0f32
+    pub chaser_x: f32 = 0.0f32
+    pub chaser_y: f32 = 0.0f32
+    pub chaser_jump_delay: f32 = 0.0f32
+
+    // Active Power-ups & Boosters
+    pub jetpack_t: f32 = 0.0f32
+    pub jetpack_max: f32 = 8.0f32
+    pub jetpack_start_z: f32 = 0.0f32
+    pub jetpack_end_z: f32 = 0.0f32
+    pub jetpack_rise_t: f32 = 0.0f32
+    pub jetpack_is_headstart: bool = false
+    pub headstart_tier: u32 = 0u32
+    pub score_booster_tier: u32 = 0u32
+    pub sneakers_t: f32 = 0.0f32
+    pub sneakers_max: f32 = 10.0f32
+    pub magnet_t: f32 = 0.0f32
+    pub magnet_max: f32 = 10.0f32
+    pub double_score_t: f32 = 0.0f32
+    pub double_score_max: f32 = 10.0f32
+    pub mystery_bonus_t: f32 = 0.0f32
+    pub double_coins_t: f32 = 0.0f32
+    pub board_t: f32 = 0.0f32
+    pub board_cd: f32 = 0.0f32
+    pub board_speed_blend: f32 = 0.0f32
+    pub shield_t: f32 = 0.0f32
+    pub pogo_t: f32 = 0.0f32
+    pub pogo_start_z: f32 = 0.0f32
+    pub pogo_start_y: f32 = 0.0f32
+
+    // Camera & Visual Effects
+    pub cam_x: f32 = 0.0f32
+    pub cam_y: f32 = 33.0f32
+    pub cam_z: f32 = -33.0f32
+    pub bend_x: f32 = -0.0005f32
+    pub bend_y: f32 = -0.0003f32
+    pub shake_t: f32 = 0.0f32
+    pub flash_t: f32 = 0.0f32
+    pub menu_time: f32 = 0.0f32
+
+    // Track Spawner State
+    pub next_chunk_z: f32 = 180.0f32
+    pub next_obstacle_id: u32 = 1u32
+    pub last_chunk_kind: u32 = 99u32
+    pub last_pickup_z: f32 = 0.0f32
+    pub last_exit_safe_lane: i32 = 0i32
+
+    // World Entity Pools
+    pub obstacles: Vec<Obstacle> = []
+    pub coins: Vec<Coin> = []
+    pub pickups: Vec<Pickup> = []
+    pub particles: Vec<Particle> = []
+
+    // Render & Audio output buffers (per-frame)
+    pub tris: Vec<RenderTri> = []
+    pub audio_events: Vec<AudioCue> = []
+}
+
+// Helper for board power lookup (8 original boards covering all HoverboardPowerType mechanics)
+pub fn board_power_for_id(board_id: u32) -> BoardPower {
+    if board_id == 0u32 { BoardPower.None }             // Classic Railer
+    else if board_id == 1u32 { BoardPower.SuperJump }   // Sky Hopper
+    else if board_id == 2u32 { BoardPower.StayLow }     // Low Rider
+    else if board_id == 3u32 { BoardPower.SuperSpeed }  // Nitro Bolt
+    else if board_id == 4u32 { BoardPower.Speed }       // Turbo Glide
+    else if board_id == 5u32 { BoardPower.DoubleJump }  // Twin Wing
+    else if board_id == 6u32 { BoardPower.SmoothDrift } // Aero Float
+    else { BoardPower.ZapSideways }                     // Blink Rail
+}
+
+pub fn emit_audio(mut g: Game, kind: u32, pitch_step: u32, volume: f32) {
+    if g.profile.sfx_enabled == 0u32 {
+        return
+    }
+    let pan = std.num.clamp(g.x / 25.0f32, -1.0f32, 1.0f32)
+    g.audio_events.push(AudioCue {
+        kind: kind
+        pitch_step: pitch_step
+        volume: volume
+        pan: pan
+    })
+}

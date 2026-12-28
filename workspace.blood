@@ -1,0 +1,3 @@
+Workspace {
+    members: ["subway_core", "subway_macos", "subway_wasm", "subway_android"]
+}

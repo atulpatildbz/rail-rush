@@ -1,0 +1,645 @@
+namespace subway_core
+
+// Runner motor: lanes, jump/dive/roll, surfaces, impacts, stumbles, pursuer, camera.
+// Every function here runs on the fixed 120 Hz tick.
+
+// Stumble groups. Each keeps its own 5 s timer, so only a repeat of the same kind is fatal.
+pub const STUMBLE_GROUP_IMPACT: u32 = 0u32
+pub const STUMBLE_GROUP_MINOR: u32 = 1u32
+pub const STUMBLE_GROUP_BOUNDARY: u32 = 2u32
+priv const STUMBLE_TICKS: u32 = 600u32
+
+// How far below a roof edge the feet may be and still count as on top of it.
+priv const ROOF_FORGIVENESS: f32 = 3.0f32
+priv const RAMP_FORGIVENESS: f32 = 4.0f32
+// Support reaches slightly past the train side so roof-to-roof lane changes have no seam.
+priv const SUPPORT_MARGIN: f32 = 2.1f32
+
+@derive(Copy)
+pub struct Surface {
+    pub height: f32
+    pub train: bool
+}
+
+pub fn run_speed_at(elapsed: f64, min_add: f32, max_add: f32) -> f32 {
+    let t = std.num.clamp((elapsed / SPEED_RAMP_SECONDS.to_f64()).to_f32(), 0.0f32, 1.0f32)
+    let lo = START_SPEED + min_add
+    let hi = MAX_SPEED + max_add
+    lo + (hi - lo) * t
+}
+
+pub fn speed_modifier(g: Game) -> f32 {
+    std.num.max(1.0f32, g.base_speed_target / START_SPEED)
+}
+
+pub fn active_board_power(g: Game) -> BoardPower {
+    if g.board_t > 0.0f32 { board_power_for_id(g.profile.selected_board) } else { BoardPower.None }
+}
+
+pub fn is_flying(g: Game) -> bool {
+    g.jetpack_t > 0.0f32 || g.pogo_t > 0.0f32
+}
+
+pub fn high_jump_active(g: Game) -> bool {
+    g.sneakers_t > 0.0f32 || active_board_power(g) == BoardPower.SuperJump
+}
+
+pub fn double_jump_active(g: Game) -> bool {
+    mystery_double_jump_left(g) > 0.0f32 || active_board_power(g) == BoardPower.DoubleJump
+}
+
+pub fn body_height(g: Game) -> f32 {
+    if g.roll_t > 0.0f32 || active_board_power(g) == BoardPower.StayLow {
+        ROLL_COLLIDER_HEIGHT
+    } else {
+        COLLIDER_HEIGHT
+    }
+}
+
+pub fn jump_velocity(height: f32) -> f32 {
+    std.f32.sqrt(2.0f32 * height * -GRAVITY)
+}
+
+// Position of a train when the runner stands at `runner_z`. Contact always happens at authored_z.
+pub fn train_front_z(o: Obstacle, runner_z: f32) -> f32 {
+    if o.kind == ObstacleKind.MovingTrain {
+        o.authored_z + o.speed_factor * (o.authored_z - runner_z)
+    } else {
+        o.z
+    }
+}
+
+priv fn is_train(k: ObstacleKind) -> bool {
+    k == ObstacleKind.StaticTrain || k == ObstacleKind.MovingTrain
+}
+
+priv fn ramp_height_at(o: Obstacle, z: f32) -> f32 {
+    std.num.clamp((z - o.z) / o.length, 0.0f32, 1.0f32) * o.height
+}
+
+// Highest walkable surface under (x, z) that feet at height `y` can stand on.
+// Trains reach 4 u ahead of their front, which also bridges the small gaps between cars.
+pub fn surface_at(g: Game, x: f32, z: f32, y: f32) -> Surface {
+    let best = Surface { height: 0.0f32, train: false }
+    for i in 0..g.obstacles.len() {
+        let o = g.obstacles[i]
+        if !o.active { continue }
+        let ramp = o.kind == ObstacleKind.Ramp
+        if !ramp && !is_train(o.kind) { continue }
+        if std.f32.abs(x - o.x) > o.width * 0.5f32 + SUPPORT_MARGIN { continue }
+        if z < o.z - SKIP_HOLES_LOOKAHEAD || z > o.z + o.length { continue }
+        let h = if ramp { ramp_height_at(o, z) } else { o.y + o.height }
+        let slack = if ramp { RAMP_FORGIVENESS } else { ROOF_FORGIVENESS }
+        if y >= h - slack && h > best.height {
+            best = Surface { height: h, train: !ramp }
+        }
+    }
+    best
+}
+
+// ---------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------
+
+priv fn reset_lane_hits(mut g: Game) {
+    for i in 0..g.obstacles.len() {
+        g.obstacles[i].hit_this_lane_change = false
+    }
+}
+
+pub fn lane_change_duration(g: Game) -> f32 {
+    let base = if is_flying(g) { FLY_LANE_CHANGE_DURATION } else { LANE_CHANGE_BASE_DURATION }
+    let quick = if active_board_power(g) == BoardPower.ZapSideways {
+        std.num.min(base, ZAP_LANE_CHANGE_DURATION)
+    } else {
+        base
+    }
+    quick / std.num.max(1.0f32, g.speed / START_SPEED)
+}
+
+priv fn begin_lane_change(mut g: Game, dir: i32) {
+    reset_lane_hits(mut g)
+    g.boundary_stumbled_dir = 0i32
+    g.source_lane = g.lane
+    g.target_lane = g.lane + dir
+    g.lane_changing = true
+    g.lane_t = 0.0f32
+    g.lane_duration = lane_change_duration(g)
+    g.lane_start_z = g.z
+    emit_audio(mut g, SFX_SWIPE, 0u32, 0.5f32)
+}
+
+// Swap ends and mirror the progress so x stays continuous.
+priv fn reverse_lane_change(mut g: Game) {
+    let from = g.source_lane
+    g.source_lane = g.target_lane
+    g.target_lane = from
+    g.lane_t = std.num.max(0.0f32, g.lane_duration - g.lane_t)
+    g.lane_start_z = g.z
+}
+
+priv fn steer(mut g: Game, dir: i32) -> bool {
+    if g.lane_changing {
+        if dir == g.target_lane - g.source_lane { return false }
+        if g.z - g.lane_start_z < LANE_REVERSE_MIN_Z { return false }
+        reset_lane_hits(mut g)
+        reverse_lane_change(mut g)
+        g.boundary_stumbled_dir = 0i32
+        emit_audio(mut g, SFX_SWIPE, 1u32, 0.5f32)
+        return true
+    }
+    let want = g.lane + dir
+    if want < -1i32 || want > 1i32 {
+        if !is_flying(g) && g.boundary_stumbled_dir != dir {
+            g.boundary_stumbled_dir = dir
+            stumble(mut g, STUMBLE_GROUP_BOUNDARY)
+        }
+        return true
+    }
+    begin_lane_change(mut g, dir)
+    true
+}
+
+priv fn take_off(mut g: Game, height: f32, cue: u32) {
+    g.vy = jump_velocity(height)
+    g.grounded = false
+    g.on_train_top = false
+    g.coyote_t = 0.0f32
+    g.glide_t = 0.0f32
+    g.roll_t = 0.0f32
+    g.jump_count += 1u32
+    g.motor_state = MotorState.Jumping
+    g.chaser_jump_delay = g.chaser_dist / std.num.max(1.0f32, g.speed)
+    emit_audio(mut g, cue, 0u32, 0.8f32)
+}
+
+priv fn try_jump(mut g: Game) -> bool {
+    if is_flying(g) { return true }
+    let high = high_jump_active(g)
+    let from_ground = g.grounded || (g.coyote_t > 0.0f32 && g.jump_count == 0u32)
+    let limit = if double_jump_active(g) { 2u32 } else { 1u32 }
+    if from_ground {
+        g.jump_count = 0u32
+        let h = if high { HIGH_JUMP_HEIGHT } else { JUMP_HEIGHT }
+        take_off(mut g, h, if high { SFX_SUPER_JUMP } else { SFX_JUMP })
+    } else if g.jump_count < limit {
+        let h = if high { HIGH_AIR_JUMP_HEIGHT } else { AIR_JUMP_HEIGHT }
+        take_off(mut g, h, SFX_JUMP)
+    } else {
+        return false
+    }
+    g.run_jumps += 1u32
+    add_mission_progress(mut g, MISSION_JUMPS, 1u32)
+    true
+}
+
+priv fn begin_roll(mut g: Game) {
+    g.roll_t = ROLL_DURATION
+    g.motor_state = MotorState.Rolling
+    g.run_rolls += 1u32
+    add_mission_progress(mut g, MISSION_ROLLS, 1u32)
+    emit_audio(mut g, SFX_ROLL, 0u32, 0.7f32)
+}
+
+priv fn try_duck(mut g: Game) -> bool {
+    if is_flying(g) || g.roll_t > 0.0f32 || g.motor_state == MotorState.Diving { return true }
+    if g.grounded {
+        begin_roll(mut g)
+        return true
+    }
+    let from_flight = g.y - g.ground_y > HIGH_JUMP_HEIGHT + 2.0f32
+    g.vy = if high_jump_active(g) || from_flight { FAST_DIVE_VY } else { JUMP_DIVE_VY }
+    g.motor_state = MotorState.Diving
+    g.coyote_t = 0.0f32
+    emit_audio(mut g, SFX_SWIPE, 2u32, 0.5f32)
+    true
+}
+
+// Returns false when the motor cannot take the action yet, so the caller buffers it.
+pub fn try_motor_action(mut g: Game, action: u32) -> bool {
+    if g.motor_state == MotorState.Dead { return true }
+    if action == INPUT_LEFT { return steer(mut g, -1i32) }
+    if action == INPUT_RIGHT { return steer(mut g, 1i32) }
+    if action == INPUT_UP { return try_jump(mut g) }
+    if action == INPUT_DOWN { return try_duck(mut g) }
+    true
+}
+
+pub fn push_motor_action(mut g: Game, action: u32) {
+    if g.screen == SCREEN_PLAYING && try_motor_action(mut g, action) {
+        g.input_buf = InputBuffer {}
+        return
+    }
+    g.input_buf = InputBuffer { action: action, ttl: INPUT_BUFFER_DURATION }
+}
+
+priv fn pump_input_buffer(mut g: Game, dt: f32) {
+    if g.input_buf.action == INPUT_NONE { return }
+    let action = g.input_buf.action
+    if try_motor_action(mut g, action) {
+        g.input_buf = InputBuffer {}
+        return
+    }
+    g.input_buf.ttl -= dt
+    if g.input_buf.ttl <= 0.0f32 { g.input_buf = InputBuffer {} }
+}
+
+// ---------------------------------------------------------------------------
+// Stumbles and fatal hits
+// ---------------------------------------------------------------------------
+
+// stumble_group packs one 10-bit tick countdown per group.
+priv fn group_ticks(packed: u32, group: u32) -> u32 {
+    (packed >> (group * 10u32)) & 1023u32
+}
+
+priv fn with_group_ticks(packed: u32, group: u32, ticks: u32) -> u32 {
+    let shift = group * 10u32
+    (packed & ~(1023u32 << shift)) | (ticks << shift)
+}
+
+pub fn cancel_stumble(mut g: Game) {
+    g.stumble_group = 0u32
+    g.stumble_t = 0.0f32
+    g.death_delay_t = 0.0f32
+    g.stumble_state = StumbleState.Normal
+}
+
+pub fn stumble(mut g: Game, group: u32) {
+    if g.stumble_state != StumbleState.Normal && g.stumble_state != StumbleState.Stumbling { return }
+    if g.revive_grace_t > 0.0f32 || is_flying(g) { return }
+    g.run_stumbles += 1u32
+    g.shake_t = 0.25f32
+    emit_audio(mut g, SFX_STUMBLE, group, 0.9f32)
+    if group_ticks(g.stumble_group, group) > 0u32 {
+        g.stumble_state = StumbleState.StumblingToDeath
+        g.death_delay_t = STUMBLE_DEATH_DELAY
+        return
+    }
+    g.stumble_group = with_group_ticks(g.stumble_group, group, STUMBLE_TICKS)
+    g.stumble_state = StumbleState.Stumbling
+    g.stumble_t = STUMBLE_DURATION
+}
+
+priv fn step_stumble(mut g: Game, dt: f32) {
+    if g.revive_grace_t > 0.0f32 {
+        g.revive_grace_t = std.num.max(0.0f32, g.revive_grace_t - dt)
+        if g.revive_grace_t <= 0.0f32 && g.stumble_state == StumbleState.Reviving {
+            g.stumble_state = StumbleState.Normal
+        }
+    }
+    if g.stumble_state == StumbleState.StumblingToDeath {
+        g.death_delay_t -= dt
+        if g.death_delay_t <= 0.0f32 {
+            cancel_stumble(mut g)
+            take_fatal_hit(mut g)
+        }
+        return
+    }
+    if g.stumble_state != StumbleState.Stumbling { return }
+    let most = 0u32
+    for group in 0u32..3u32 {
+        let left = group_ticks(g.stumble_group, group)
+        if left > 0u32 {
+            g.stumble_group = with_group_ticks(g.stumble_group, group, left - 1u32)
+            most = std.num.max(most, left - 1u32)
+        }
+    }
+    g.stumble_t = most.to_f32() * FIXED_DT
+    if most == 0u32 { cancel_stumble(mut g) }
+}
+
+// Highest-priority absorber wins: board, then shield, then temporary invincibility.
+pub fn take_fatal_hit(mut g: Game) {
+    if g.board_t > 0.0f32 {
+        break_board(mut g)
+        return
+    }
+    if g.shield_t > 0.0f32 {
+        break_shield(mut g)
+        return
+    }
+    if g.revive_grace_t > 0.0f32 || g.jetpack_is_headstart { return }
+    g.motor_state = MotorState.Dead
+    g.stumble_state = StumbleState.Killed
+    g.input_buf = InputBuffer {}
+    g.shake_t = 0.6f32
+    g.flash_t = 0.3f32
+    g.save_me_t = SAVE_ME_OFFER_DURATION
+    g.screen = SCREEN_SAVE_ME
+    burst_particles(mut g, 18u32, 0xFFFF7043u32)
+    emit_audio(mut g, SFX_CRASH, 0u32, 1.0f32)
+}
+
+pub fn auto_hop(mut g: Game) {
+    g.jump_count = 0u32
+    take_off(mut g, JUMP_HEIGHT, SFX_JUMP)
+}
+
+// Put the runner back on the track after a paid revive. Run time is kept, so speed is too.
+pub fn revive_runner(mut g: Game) {
+    cancel_stumble(mut g)
+    g.input_buf = InputBuffer {}
+    g.lane = std.f32.round(std.num.clamp(g.x / LANE_WIDTH, -1.0f32, 1.0f32)).to_i32()
+    g.source_lane = g.lane
+    g.target_lane = g.lane
+    g.lane_changing = false
+    g.boundary_stumbled_dir = 0i32
+    g.x = lane_center_x(g.lane)
+    g.y = 0.0f32
+    g.vy = 0.0f32
+    g.ground_y = 0.0f32
+    g.grounded = true
+    g.on_train_top = false
+    g.jump_count = 0u32
+    g.glide_t = 0.0f32
+    g.roll_t = 0.0f32
+    g.motor_state = MotorState.Running
+    g.stumble_state = StumbleState.Reviving
+    g.revive_grace_t = REVIVE_GRACE_DURATION
+    g.chaser_dist = CHASER_MAX_DIST
+    clear_ahead(mut g)
+}
+
+// ---------------------------------------------------------------------------
+// Vertical motion
+// ---------------------------------------------------------------------------
+
+priv fn note_roof(mut g: Game, train: bool) {
+    if train && !g.on_train_top {
+        g.run_trains_landed += 1u32
+        add_mission_progress(mut g, MISSION_ROOFS, 1u32)
+    }
+    g.on_train_top = train
+}
+
+priv fn land_on(mut g: Game, s: Surface) {
+    let diving = g.motor_state == MotorState.Diving
+    g.y = s.height
+    g.ground_y = s.height
+    g.vy = 0.0f32
+    g.grounded = true
+    g.jump_count = 0u32
+    g.glide_t = 0.0f32
+    g.coyote_t = 0.0f32
+    g.jetpack_is_headstart = false
+    note_roof(mut g, s.train)
+    emit_audio(mut g, SFX_LAND, 0u32, 0.5f32)
+    if diving {
+        begin_roll(mut g)
+    } else if g.roll_t <= 0.0f32 {
+        g.motor_state = MotorState.Running
+    }
+}
+
+priv fn step_vertical(mut g: Game, dt: f32) {
+    if g.grounded {
+        let s = surface_at(g, g.x, g.z, g.y)
+        g.ground_y = s.height
+        if s.height < g.y - 0.05f32 {
+            g.grounded = false
+            g.on_train_top = false
+            g.coyote_t = COYOTE_TIME
+            g.glide_t = 0.0f32
+            g.vy = 0.0f32
+            if g.roll_t <= 0.0f32 { g.motor_state = MotorState.Falling }
+            return
+        }
+        g.y = std.num.min(s.height, g.y + SURFACE_MAX_UP_SPEED * dt)
+        note_roof(mut g, s.train)
+        return
+    }
+    if g.coyote_t > 0.0f32 {
+        g.coyote_t = std.num.max(0.0f32, g.coyote_t - dt)
+        // Leaving a ledge without jumping spends the ground jump once the grace runs out.
+        if g.coyote_t <= 0.0f32 && g.jump_count == 0u32 { g.jump_count = 1u32 }
+    }
+    let gliding = active_board_power(g) == BoardPower.SmoothDrift && g.vy <= 0.0f32 && g.glide_t < GLIDE_MAX_DURATION && g.motor_state != MotorState.Diving
+    if gliding { g.glide_t += dt }
+    let from_y = g.y
+    g.vy += (if gliding { GLIDE_GRAVITY } else { GRAVITY }) * dt
+    g.y += g.vy * dt
+    let s = surface_at(g, g.x, g.z, std.num.max(from_y, g.y))
+    g.ground_y = s.height
+    if g.vy <= 0.0f32 {
+        if g.y <= s.height {
+            land_on(mut g, s)
+        } else if g.motor_state == MotorState.Jumping {
+            g.motor_state = MotorState.Falling
+        }
+    }
+}
+
+priv fn step_roll(mut g: Game, dt: f32) {
+    if g.roll_t <= 0.0f32 { return }
+    g.roll_t = std.num.max(0.0f32, g.roll_t - dt)
+    if g.roll_t <= 0.0f32 && g.motor_state == MotorState.Rolling {
+        g.motor_state = if g.grounded { MotorState.Running } else { MotorState.Falling }
+    }
+}
+
+priv fn step_lane(mut g: Game, dt: f32) {
+    if !g.lane_changing { return }
+    g.lane_t += dt
+    let from = lane_center_x(g.source_lane)
+    let to = lane_center_x(g.target_lane)
+    if g.lane_t >= g.lane_duration - 0.00001f32 {
+        g.x = to
+        g.lane = g.target_lane
+        g.source_lane = g.target_lane
+        g.lane_changing = false
+        reset_lane_hits(mut g)
+    } else {
+        g.x = from + (to - from) * (g.lane_t / g.lane_duration)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Impacts
+// ---------------------------------------------------------------------------
+
+priv fn is_barrier(k: ObstacleKind) -> bool {
+    k == ObstacleKind.LowBarrier || k == ObstacleKind.HighBarrier || k == ObstacleKind.FullBarrier || k == ObstacleKind.MysteryHurdle
+}
+
+priv fn corner_depth(g: Game) -> f32 {
+    let t = std.num.clamp((g.base_speed_target - START_SPEED) / (MAX_SPEED - START_SPEED), 0.0f32, 1.0f32)
+    CORNER_DEPTH_MIN + (CORNER_DEPTH_MAX - CORNER_DEPTH_MIN) * t
+}
+
+priv fn collide(mut g: Game, prev_z: f32) {
+    let zap = active_board_power(g) == BoardPower.ZapSideways
+    for i in 0..g.obstacles.len() {
+        let o = g.obstacles[i]
+        if !o.active || o.cleared_by_player || o.hit_this_lane_change || o.kind == ObstacleKind.TunnelWall { continue }
+        let reach = COLLIDER_HALF_WIDTH + o.width * 0.5f32
+        let gap = std.f32.abs(g.x - o.x)
+        if gap >= reach { continue }
+        if g.z + COLLIDER_HALF_DEPTH <= o.z || g.z - COLLIDER_HALF_DEPTH >= o.z + o.length { continue }
+
+        let bush = o.kind == ObstacleKind.Bush
+        let top = o.y + (if o.kind == ObstacleKind.Ramp { ramp_height_at(o, g.z) } else { o.height })
+        if o.kind == ObstacleKind.Ramp && top - g.y <= RAMP_FORGIVENESS { continue }
+        if g.y >= top - 0.5f32 || g.y + body_height(g) <= o.y + 0.05f32 {
+            // Jumped over or rolled under: it can no longer hurt this runner.
+            if bush || is_barrier(o.kind) {
+                g.obstacles[i].cleared_by_player = true
+                if !bush {
+                    g.run_barriers_dodged += 1u32
+                    add_mission_progress(mut g, MISSION_BARRIERS, 1u32)
+                }
+            }
+            continue
+        }
+
+        // Low contact: step up onto the edge and stumble.
+        if top - g.y <= LOWER_IMPACT_RATIO * COLLIDER_HEIGHT && o.kind != ObstacleKind.Ramp {
+            if is_train(o.kind) {
+                if g.grounded { continue }
+                land_on(mut g, Surface { height: top, train: true })
+            } else {
+                g.obstacles[i].cleared_by_player = true
+                g.y = top
+                g.vy = 0.0f32
+                g.coyote_t = COYOTE_TIME
+                g.jump_count = 0u32
+                g.motor_state = MotorState.Falling
+            }
+            if !zap { stumble(mut g, if bush { STUMBLE_GROUP_MINOR } else { STUMBLE_GROUP_IMPACT }) }
+            if bush { add_mission_progress(mut g, MISSION_BUSHES, 1u32) }
+            continue
+        }
+
+        if bush {
+            g.obstacles[i].cleared_by_player = true
+            stumble(mut g, STUMBLE_GROUP_MINOR)
+            add_mission_progress(mut g, MISSION_BUSHES, 1u32)
+            continue
+        }
+
+        let prev_front = train_front_z(o, prev_z)
+        let frontal = prev_z + COLLIDER_HALF_DEPTH <= prev_front || prev_z - COLLIDER_HALF_DEPTH >= prev_front + o.length
+        let overlap = reach - gap
+        if g.lane_changing && (!frontal || overlap < CORNER_WIDTH) {
+            let depth = g.z + COLLIDER_HALF_DEPTH - o.z
+            if zap && (frontal || depth < corner_depth(g)) { continue }
+            g.obstacles[i].hit_this_lane_change = true
+            let dir = (g.target_lane - g.source_lane).to_f32()
+            stumble(mut g, STUMBLE_GROUP_IMPACT)
+            if (o.x - g.x) * dir > 0.0f32 {
+                g.input_buf = InputBuffer {}
+                reverse_lane_change(mut g)
+            }
+            continue
+        }
+
+        g.obstacles[i].cleared_by_player = true
+        take_fatal_hit(mut g)
+        return
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Speed, pursuer, camera
+// ---------------------------------------------------------------------------
+
+priv fn step_speed(mut g: Game, dt: f32) {
+    let power = active_board_power(g)
+    let boosting = power == BoardPower.SuperSpeed || power == BoardPower.Speed
+    let blend_step = dt / 0.5f32
+    g.board_speed_blend = if boosting {
+        std.num.min(1.0f32, g.board_speed_blend + blend_step)
+    } else {
+        std.num.max(0.0f32, g.board_speed_blend - blend_step)
+    }
+    // The equipped board cannot change mid-run, so it also names the boost being blended out.
+    let super_speed = board_power_for_id(g.profile.selected_board) == BoardPower.SuperSpeed
+    let min_add = (if super_speed { 50.0f32 } else { 25.0f32 }) * g.board_speed_blend
+    let max_add = (if super_speed { 20.0f32 } else { 10.0f32 }) * g.board_speed_blend
+    g.base_speed_target = run_speed_at(g.elapsed_run_time, min_add, max_add)
+    g.speed = if g.jetpack_t <= 0.0f32 {
+        g.base_speed_target
+    } else if g.jetpack_is_headstart {
+        headstart_speed_for_tier(g.headstart_tier)
+    } else {
+        g.base_speed_target * JETPACK_SPEED_MULT
+    }
+}
+
+// Presentation only: the stumble timers alone decide death.
+priv fn step_pursuer(mut g: Game, dt: f32) {
+    let range = CHASER_MAX_DIST - CHASER_MIN_DIST
+    let closing = !is_flying(g) && (g.stumble_state == StumbleState.Stumbling || g.stumble_state == StumbleState.StumblingToDeath)
+    g.chaser_dist = if closing {
+        std.num.max(CHASER_MIN_DIST, g.chaser_dist - range / CHASER_CATCHUP_TIME * dt)
+    } else {
+        std.num.min(CHASER_MAX_DIST, g.chaser_dist + range / CHASER_FALLBACK_TIME * dt)
+    }
+    g.chaser_x += (g.x - g.chaser_x) * std.num.min(1.0f32, dt / CHASER_LANE_SMOOTH)
+    let floor = if is_flying(g) { 0.0f32 } else { g.ground_y }
+    g.chaser_y += (floor - g.chaser_y) * std.num.min(1.0f32, dt / CHASER_HEIGHT_SMOOTH)
+    if g.chaser_jump_delay == 0.0f32 { return }
+    // Positive: seconds until the copied jump. Negative: seconds since it started.
+    let left = g.chaser_jump_delay - dt
+    let airtime = 2.0f32 * jump_velocity(JUMP_HEIGHT) / -GRAVITY
+    if left <= -airtime {
+        g.chaser_jump_delay = 0.0f32
+        return
+    }
+    g.chaser_jump_delay = if left == 0.0f32 { -0.0001f32 } else { left }
+    if left < 0.0f32 {
+        let p = -left / airtime
+        g.chaser_y = std.num.max(g.chaser_y, floor + CHASER_JUMP_SCALE * JUMP_HEIGHT * 4.0f32 * p * (1.0f32 - p))
+    }
+}
+
+priv fn step_camera(mut g: Game, dt: f32) {
+    let flying = is_flying(g)
+    let lateral = if flying { CAM_FLY_LATERAL_FACTOR } else { CAM_LATERAL_FACTOR }
+    let lift = if flying { g.y } else { g.ground_y + 0.35f32 * (g.y - g.ground_y) }
+    let want_y = lift + (if flying { CAM_FLY_OFFSET_Y } else { CAM_OFFSET_Y })
+    g.cam_x += (g.x * lateral - g.cam_x) * std.num.min(1.0f32, 15.0f32 * dt)
+    g.cam_y += (want_y - g.cam_y) * std.num.min(1.0f32, 7.5f32 * dt)
+    g.cam_z = g.z + CAM_OFFSET_Z
+}
+
+priv fn move_trains(mut g: Game, prev_z: f32) {
+    let passed = false
+    for i in 0..g.obstacles.len() {
+        if g.obstacles[i].kind != ObstacleKind.MovingTrain { continue }
+        let o = g.obstacles[i]
+        let front = train_front_z(o, g.z)
+        if o.z > prev_z && front <= g.z { passed = true }
+        g.obstacles[i].z = front
+    }
+    if passed { emit_audio(mut g, SFX_TRAIN_PASS, 0u32, 0.7f32) }
+}
+
+pub fn step_physics(mut g: Game, dt: f32) {
+    g.sim_ticks += 1u64
+    step_speed(mut g, dt)
+    pump_input_buffer(mut g, dt)
+
+    let prev_z = g.z
+    g.z += g.speed * dt
+    let travelled = g.speed.to_f64() * FIXED_DT_F64
+    g.total_distance += travelled
+    g.score_f64 += travelled * POINTS_PER_DISTANCE * total_multiplier(g).to_f64()
+
+    step_lane(mut g, dt)
+    move_trains(mut g, prev_z)
+    if is_flying(g) {
+        step_flight(mut g, dt)
+    } else {
+        step_vertical(mut g, dt)
+        step_roll(mut g, dt)
+        collide(mut g, prev_z)
+    }
+    if g.screen != SCREEN_PLAYING { return }
+    step_stumble(mut g, dt)
+    step_pursuer(mut g, dt)
+    step_camera(mut g, dt)
+    g.anim_phase += g.speed * dt * 0.05f32
+    if g.anim_phase > 1000.0f32 { g.anim_phase -= 1000.0f32 }
+    g.elapsed_run_time += FIXED_DT_F64
+}

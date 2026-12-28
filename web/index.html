@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b1943">
+<title>Rail Rush</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{font:700 16px/1.2 "Avenir Next",system-ui,sans-serif;color:white;--ink:#0a1538;--sun:#ffda37;--sky:#62f7ff;--safe:max(14px,env(safe-area-inset-top));--gap:clamp(8px,2vmin,22px)}
+body{margin:0;overflow:hidden;background:#0b1943;user-select:none;overscroll-behavior:none}
+canvas,#ui,.veil,.danger{position:fixed;inset:0;width:100%;height:100%}
+canvas{touch-action:none;display:block}
+#ui,.danger{pointer-events:none}
+#ui{background:linear-gradient(#09103155,transparent 14%,transparent 72%,#030d32b0)}
+button,.veil{pointer-events:auto}
+button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation;border:1px solid #ffffff45;border-radius:15px;background:linear-gradient(#3559a3,#213e80);box-shadow:inset 0 2px 0 #ffffff26,0 3px 0 #081637;padding:10px 15px;transition:filter .15s,transform .15s;min-height:42px}
+@media(hover:hover){button:hover:not(:disabled){filter:brightness(1.16);transform:translateY(-2px)}}
+button:active:not(:disabled){transform:translateY(2px);filter:brightness(.96)}
+button:focus-visible{outline:3px solid white;outline-offset:3px}
+button:disabled{cursor:default;background:#193656;color:#94edeb;box-shadow:none}
+button.primary{background:linear-gradient(#fff271,#ffbe17);border:2px solid #fff39e;color:#20204a;box-shadow:0 4px 0 #db6414,0 7px 0 2px var(--ink),0 12px 22px #040b365e;font-weight:900}
+button.compact{font-size:13px;min-height:37px;padding:7px 12px;border-radius:12px;white-space:nowrap}
+svg{width:1.5em;height:1.5em;vertical-align:middle;flex:none}
+.flex,.stats,.chip,.row,.buttons,.top,.boosts,nav,header,.tiles,.meter,.toast{display:flex;align-items:center;justify-content:center;gap:8px}
+.top{position:absolute;top:var(--safe);left:var(--gap);right:var(--gap);justify-content:space-between;align-items:flex-start}
+.stats{gap:clamp(4px,1vw,12px)}
+.chip,.pause,.toast{background:#0a163ce8;border:1.5px solid #8eb7fd8a;border-radius:100px;box-shadow:inset 0 2px #ffffff14,0 3px 0 #04123773;padding:6px 13px;font-variant-numeric:tabular-nums;font-weight:900;font-size:clamp(13px,2vmin,19px)}
+.chip svg,nav svg{filter:drop-shadow(0 2px 0 #07133488)}
+.chip small{color:#b8dbff;font-size:.65em;letter-spacing:.09em}
+#brand{position:absolute;top:10%;left:50%;transform:translateX(-50%) rotate(-4deg);width:min(81vw,63vh);filter:drop-shadow(0 6px 0 #081137) drop-shadow(0 9px 16px #080e3b6e)}
+#brand svg{width:100%;height:auto}
+.play{display:flex;align-items:center;justify-content:center;gap:9px;position:absolute;top:72%;left:0;right:0;margin:auto;width:max-content;max-width:95vw;min-height:0;padding:clamp(8px,1.3vh,17px) clamp(17px,3.8vw,42px);font-size:clamp(14px,min(4vw,2.5vh),25px);letter-spacing:.018em;border-radius:50px;font-style:italic}
+.play svg{animation:nudge 1.2s ease-in-out infinite}
+@keyframes nudge{50%{transform:translateX(4px)}}
+nav{position:absolute;bottom:max(2.7vh,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(96%,740px);padding:7px 5px;border-radius:24px;background:#0a1945f2;border:2px solid #648fda;box-shadow:0 6px 0 #051533,0 14px 34px #030b2d66;gap:0}
+nav button{width:16.666%;display:flex;flex-direction:column;align-items:center;gap:5px;padding:5px 0;border-radius:13px;border:0;box-shadow:none;background:none;font-weight:800;font-size:clamp(10px,2.62vw,15px)}
+nav button+button{border-left:1px solid #ffffff20;border-radius:0}
+nav svg{width:clamp(25px,4.8vh,42px);height:clamp(25px,4.8vh,42px)}
+nav button:hover{color:var(--sun)}
+.veil{background:#060f32a8;backdrop-filter:blur(5px);padding:var(--safe) 10px max(14px,env(safe-area-inset-bottom))}
+.veil,section{display:flex;align-items:center;justify-content:center}
+section{flex-direction:column;align-items:stretch;max-height:100%;width:min(100%,520px);border:2px solid #73a4ee;background:linear-gradient(148deg,#243f87,#101c46 66%);box-shadow:inset 0 3px 0 #ffffff30,0 6px #071839,0 16px 70px #0006;border-radius:26px;overflow:hidden}
+header{justify-content:space-between;padding:16px 18px 12px;gap:6px;background:#080e3426}
+h1,h2,p{margin:0}
+h1,.big,.count{font-weight:1000;letter-spacing:-.035em;font-style:italic;text-transform:uppercase;text-shadow:0 3px 0 #081734}
+h1{font-size:clamp(22px,5.7vw,32px)}
+h2{font-size:14px;text-transform:uppercase;color:var(--sky);letter-spacing:.08em;margin:14px 0 8px}
+h2:first-child{margin-top:0}
+.close,.pause{padding:6px;display:grid;place-items:center;width:42px;flex-shrink:0}
+.scroll{overflow:auto;overscroll-behavior:contain;padding:12px 16px 22px;scrollbar-color:#6d92d7 transparent;scrollbar-width:thin}
+.row{padding:10px;background:#101f4ac9;border:1px solid #ffffff1c;border-radius:16px;margin-bottom:7px;justify-content:space-between;min-height:58px}
+.row.selected{background:#184562;border-color:var(--sky)}
+.row>svg{width:34px;height:34px}
+.info{flex:1;min-width:0;font-size:15px}
+.info small,.caption{display:block;color:#b7d7ff;font-size:13px;font-weight:600;margin-top:3px}
+.buttons{margin-top:14px;flex-wrap:wrap}
+.buttons button{flex:auto}
+.bar{height:7px;background:#0b1232;border-radius:8px;margin-top:6px;overflow:hidden}
+.bar i,.pips i.on,.tiles b.on{display:block;height:100%;background:linear-gradient(90deg,#1be4c3,#9dffd6);color:var(--ink)}
+.pips{display:flex;gap:3px;margin-top:5px}
+.pips i{height:7px!important;background:#3b4977;flex:1;border-radius:5px}
+.tiles b{display:grid;place-items:center;width:42px;background:#344d8b;padding:11px 0;border-radius:10px}
+.swatch{width:34px;height:34px;flex-shrink:0;border-radius:50%;box-shadow:inset 0 0 0 2px #ffffff5c}
+.center{text-align:center}
+.big,.count{font-size:clamp(36px,9vw,54px);color:var(--sun)}
+.count,.ring{display:grid;place-items:center}
+.count{height:100%;font-size:min(42vw,40vh);-webkit-text-stroke:4px #0d1c4c}
+.ring{margin:10px auto 22px;width:134px;height:134px;border-radius:50%;font-size:54px;background:radial-gradient(closest-side,#122557 83%,transparent 84%),conic-gradient(var(--sun) var(--progress),#0c1641 0)}
+.toast{position:fixed;bottom:12%;left:50%;transform:translateX(-50%);z-index:3;pointer-events:none;width:max-content;max-width:94%;padding:12px 20px;color:var(--sun)}
+[hidden]{display:none!important}
+.danger{box-shadow:inset 0 0 7vw #ff183c;animation:pulse .55s alternate infinite}
+@keyframes pulse{to{opacity:.35}}
+.boosts{position:absolute;bottom:max(4vh,env(safe-area-inset-bottom));left:0;right:0}
+.boosts button{font-size:clamp(12px,3.3vw,16px);padding:10px 14px}
+#powers{position:absolute;top:calc(var(--safe) + 58px);left:var(--gap);display:grid;gap:6px;max-width:34vw}
+.meter{display:block;background:#0b1945e6;padding:6px 10px 9px;border-radius:12px;min-width:min(32vw,135px);font-size:12px}
+.mult{border-radius:9px;padding:3px 7px;background:var(--sun);color:var(--ink)}
+@media(max-width:760px),(max-height:450px){.wide{display:none}}
+@media(max-width:560px){.chip{padding:6px 8px;gap:4px}.chip small{display:none}.scroll{padding:10px 11px 18px}.row{gap:6px;padding:9px}.info{font-size:14px}.info small{font-size:12px}.row>svg{width:27px;height:27px}.stats{gap:4px}header{padding:12px}.boosts{gap:5px}}
+@media(max-height:630px){nav{padding:3px;bottom:1.8vh}nav button{font-size:11px;gap:1px;padding:2px 0}nav svg{width:23px;height:23px}.play{top:70%;font-size:13px;padding:5px 16px}#brand{top:12%;width:min(67vw,53vh)}.chip{font-size:12px;padding:4px 8px}}
+@media(max-height:450px){nav{width:min(97%,600px);box-shadow:none}nav button{flex-direction:row;justify-content:center;gap:4px;min-height:27px}nav svg{width:18px;height:18px}.play{top:69%}.top{top:6px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="Rail Rush 3D rail yard"></canvas>
+<main id="ui"><div class="veil"><h1>Loading Rail Rush…</h1></div></main>
+<div role="status" id="notice" class="toast" hidden></div>
+<template id="logo">
+<div id="brand" role="img" aria-label="Rail Rush">
+<svg viewBox="0 0 530 152" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="ice" x2="0" y2="1"><stop stop-color="white"/><stop offset=".48" stop-color="#f4ffff"/><stop offset=".5" stop-color="#b3faff"/><stop offset="1" stop-color="#33c3ff"/></linearGradient>
+<linearGradient id="fire" x2="0" y2="1"><stop stop-color="#ffffa1"/><stop offset=".48" stop-color="#ffe632"/><stop offset=".5" stop-color="#ffcc16"/><stop offset="1" stop-color="#ff871e"/></linearGradient>
+<g id="glyphs" fill-rule="evenodd">
+<path fill="url(#ice)" d="M41 105V21H91L105 33V64L93 73L103 105H78L70 78H64V105ZM64 40V60H81V40ZM105 105L123 21H160L177 105H152L150 91H132L130 105ZM134 73H148L141 40ZM182 105V21H205V105ZM212 105V21H236V85H261V105Z"/>
+<path fill="url(#fire)" d="M270 105V21H318L331 33V63L320 74L331 105H306L298 78H293V105ZM293 40V60H309V40ZM337 21H359V85H373V21H395V93L383 105H349L337 93ZM402 105V85H437V73L402 65V34L414 21H458V41H424V51L459 60V92L446 105ZM465 105V21H487V52H501V21H523V105H501V73H487V105Z"/>
+</g>
+</defs>
+<g transform="translate(14 6) skewX(-13)" stroke-linejoin="round">
+<path fill="#42eafc" stroke="#0a1943" stroke-width="7" d="M44 30H-2L36 45H12L43 58ZM46 70H-1L48 87Z"/>
+<use href="#glyphs" y="9" stroke="#08153e" stroke-width="19"/>
+<use href="#glyphs" y="7" stroke="#2656a5" stroke-width="8"/>
+<use href="#glyphs" stroke="#091942" stroke-width="9"/>
+<use href="#glyphs"/>
+<path d="M53 122H243L266 114H480L249 127L204 138Z" fill="#2ce9ff" stroke="#08153e" stroke-width="5"/>
+</g>
+</svg>
+</div>
+</template>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

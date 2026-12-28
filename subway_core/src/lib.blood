@@ -1,0 +1,254 @@
+namespace subway_core
+
+// Public engine API: screens, the fixed 120 Hz loop, HUD snapshot and the determinism hash.
+
+priv const MAX_FRAME_DT: f32 = 0.1f32
+priv const ENTER_RUN_DURATION: f32 = 0.45f32
+priv const COUNTDOWN_START: f32 = 3.0f32
+
+pub fn new_game() -> Game {
+    Game {}
+}
+
+pub fn set_viewport(mut g: Game, w: f32, h: f32) {
+    if w > 1.0f32 { g.viewport_w = w }
+    if h > 1.0f32 { g.viewport_h = h }
+}
+
+// Same seed and same inputs on the same ticks give the same run on every platform. Everything
+// but the profile, viewport, unopened boxes and pending sounds starts fresh.
+pub fn start_run(mut g: Game, seed: u64) {
+    let cues = std.mem.take(mut g.audio_events)
+    let boxes = g.mystery_boxes_queued
+    let menu_time = g.menu_time
+    g = Game {
+        profile: g.profile, viewport_w: g.viewport_w, viewport_h: g.viewport_h
+        audio_events: move cues, mystery_boxes_queued: boxes, menu_time: menu_time
+    }
+    let mixed = seed ^ 0x9E37_79B9_7F4A_7C15u64
+    g.rng_state = if mixed == 0u64 { 1u64 } else { mixed }
+    for _ in 0u32..4u32 { let _ = rng_next(mut g.rng_state) }
+    g.screen = SCREEN_ENTER_RUN
+    g.enter_run_t = ENTER_RUN_DURATION
+    g.booster_offer_t = BOOSTER_OFFER_DURATION
+    g.chaser_dist = CHASER_MIN_DIST
+    g.motor_state = MotorState.Running
+    apply_district_bend(mut g)
+    fill_track(mut g)
+}
+
+// Cues raised between frames would be lost when step() clears the list, because hosts read it
+// after step(). A negative volume marks them as not yet delivered.
+pub fn hold_cues(mut g: Game, from: u64) {
+    for i in from..g.audio_events.len() {
+        g.audio_events[i].volume = -g.audio_events[i].volume
+    }
+}
+
+priv fn release_cues(mut g: Game) {
+    g.audio_events.retain { c => c.volume < 0.0f32 }
+    hold_cues(mut g, 0u64)
+}
+
+pub fn handle_input(mut g: Game, action: u32) {
+    let mark = g.audio_events.len()
+    if action >= INPUT_LEFT && action <= INPUT_DOWN {
+        if g.screen == SCREEN_PLAYING || g.screen == SCREEN_ENTER_RUN { push_motor_action(mut g, action) }
+    } else if action == INPUT_HOVERBOARD {
+        use_board(mut g)
+    } else if action == INPUT_HEADSTART {
+        use_headstart(mut g)
+    } else if action == INPUT_SCORE_BOOSTER {
+        use_score_booster(mut g)
+    } else if action == INPUT_PAUSE_TOGGLE {
+        if g.screen == SCREEN_PLAYING || g.screen == SCREEN_RESUME_COUNTDOWN {
+            g.screen = SCREEN_PAUSED
+        } else if g.screen == SCREEN_PAUSED {
+            g.countdown_t = COUNTDOWN_START
+            g.screen = SCREEN_RESUME_COUNTDOWN
+        }
+    }
+    hold_cues(mut g, mark)
+}
+
+priv fn step_effects(mut g: Game, dt: f32) {
+    g.shake_t = std.num.max(0.0f32, g.shake_t - dt)
+    g.flash_t = std.num.max(0.0f32, g.flash_t - dt)
+    for i in 0..g.particles.len() {
+        g.particles[i].vy += GRAVITY * 0.5f32 * dt
+        g.particles[i].x += g.particles[i].vx * dt
+        g.particles[i].y += g.particles[i].vy * dt
+        g.particles[i].z += g.particles[i].vz * dt
+        g.particles[i].life -= dt
+    }
+    g.particles.retain { p => p.life > 0.0f32 }
+}
+
+priv fn step_playing(mut g: Game, dt: f32) {
+    step_powers(mut g, dt)
+    step_physics(mut g, dt)
+    if g.screen != SCREEN_PLAYING { return }
+    step_track(mut g, dt)
+    if g.sim_ticks % 30u64 == 0u64 { update_score_mission(mut g) }
+    if g.screen == SCREEN_PLAYING && g.profile.selected_mode == MODE_TIME_ATTACK {
+        g.time_attack_left = std.num.max(0.0f32, g.time_attack_left - dt)
+        if g.time_attack_left <= 0.0f32 { finish_run(mut g) }
+    }
+}
+
+// One 120 Hz tick of whatever screen is showing.
+pub fn tick(mut g: Game) {
+    let dt = FIXED_DT
+    if g.screen == SCREEN_PAUSED { return }
+    step_effects(mut g, dt)
+    if g.screen == SCREEN_PLAYING {
+        step_playing(mut g, dt)
+    } else if g.screen == SCREEN_ENTER_RUN {
+        g.enter_run_t -= dt
+        if g.enter_run_t <= 0.0f32 {
+            g.enter_run_t = 0.0f32
+            g.screen = SCREEN_PLAYING
+        }
+    } else if g.screen == SCREEN_RESUME_COUNTDOWN {
+        g.countdown_t -= dt * RESUME_COUNTDOWN_SPEED
+        if g.countdown_t <= 0.0f32 {
+            g.countdown_t = 0.0f32
+            g.screen = SCREEN_PLAYING
+        }
+    } else if g.screen == SCREEN_SAVE_ME {
+        g.save_me_t -= dt
+        if g.save_me_t <= 0.0f32 { finish_run(mut g) }
+    } else {
+        // Home, menus and results: only the backdrop moves.
+        g.menu_time += dt
+        g.anim_phase += dt
+        if g.menu_time > 3600.0f32 { g.menu_time -= 3600.0f32 }
+        if g.anim_phase > 1000.0f32 { g.anim_phase -= 1000.0f32 }
+    }
+}
+
+pub fn step(mut g: Game, dt: f32) {
+    release_cues(mut g)
+    // The comparison is false for NaN, which then counts as no time.
+    if dt > 0.0f32 { g.accumulator += std.num.min(dt, MAX_FRAME_DT) }
+    while g.accumulator >= FIXED_DT {
+        g.accumulator -= FIXED_DT
+        tick(mut g)
+    }
+    render_frame(mut g)
+}
+
+pub fn hud(g: Game) -> HudState {
+    HudState {
+        screen: g.screen
+        mode: g.profile.selected_mode
+        city: g.profile.selected_city
+        score: g.score_f64.to_u32()
+        high_score: g.profile.high_score
+        run_coins: g.run_coins
+        total_coins: g.profile.total_coins
+        keys: g.profile.keys
+        hoverboards: g.profile.hoverboards
+        headstarts: g.profile.headstarts
+        score_boosters: g.profile.score_boosters
+        mystery_boxes_queued: g.mystery_boxes_queued
+        total_multiplier: total_multiplier(g)
+        base_multiplier: base_multiplier(g)
+        speed: g.speed
+        distance_m: (g.total_distance / 10.0f64).to_u32()
+        lane: g.lane
+        tri_count: g.tris.len().to_u32()
+        audio_count: g.audio_events.len().to_u32()
+        countdown_t: g.countdown_t
+        save_me_t: g.save_me_t
+        save_me_key_cost: save_me_cost(g.revives_this_run)
+        booster_offer_t: g.booster_offer_t
+        time_attack_left: g.time_attack_left
+        jetpack_t: g.jetpack_t
+        jetpack_max: g.jetpack_max
+        sneakers_t: g.sneakers_t
+        sneakers_max: g.sneakers_max
+        magnet_t: g.magnet_t
+        magnet_max: g.magnet_max
+        double_score_t: g.double_score_t
+        double_score_max: g.double_score_max
+        board_t: g.board_t
+        board_cd: g.board_cd
+        shield_t: g.shield_t
+        pogo_t: g.pogo_t
+        stumble_t: g.stumble_t
+        selected_char: g.profile.selected_char
+        selected_board: g.profile.selected_board
+        owned_chars_mask: g.profile.owned_chars_mask
+        owned_boards_mask: g.profile.owned_boards_mask
+        headstart_tier_used: g.headstart_tier
+        score_booster_tier_used: g.score_booster_tier
+        mission_set: g.profile.mission_set
+        mission_done_mask: mission_done_mask(g)
+        m0_prog: g.profile.m0_prog
+        m0_goal: mission_goal(g.profile.mission_set, 0u32)
+        m1_prog: g.profile.m1_prog
+        m1_goal: mission_goal(g.profile.mission_set, 1u32)
+        m2_prog: g.profile.m2_prog
+        m2_goal: mission_goal(g.profile.mission_set, 2u32)
+        word_mask: g.profile.word_mask
+        word_len: daily_word_length(g.profile.word_streak)
+        word_streak: g.profile.word_streak
+        upg_jetpack: g.profile.upg_jetpack
+        upg_sneakers: g.profile.upg_sneakers
+        upg_magnet: g.profile.upg_magnet
+        upg_double: g.profile.upg_double
+        new_high_score: if g.new_high_score { 1u32 } else { 0u32 }
+        sfx_enabled: g.profile.sfx_enabled
+        music_enabled: g.profile.music_enabled
+        last_box_reward_kind: g.last_box_reward_kind
+        last_box_reward_amt: g.last_box_reward_amt
+    }
+}
+
+priv fn mix(h: u64, v: u64) -> u64 {
+    let x = (h ^ v).wrapping_mul(0x0000_0100_0000_01B3u64)
+    x ^ (x >> 29u64)
+}
+
+priv fn mix_f32(h: u64, v: f32) -> u64 { mix(h, std.f32.to_bits(v).to_u64()) }
+
+// Covers everything that can change how the run plays out; presentation is left out.
+pub fn sim_hash(g: Game) -> u64 {
+    let h = mix(0xCBF2_9CE4_8422_2325u64, g.sim_ticks)
+    h = mix(h, g.screen.to_u64())
+    h = mix(h, g.rng_state)
+    h = mix(h, std.f64.to_bits(g.score_f64))
+    h = mix(h, std.f64.to_bits(g.total_distance))
+    h = mix(h, std.f64.to_bits(g.elapsed_run_time))
+    h = mix(h, g.run_coins.to_u64())
+    h = mix(h, (g.lane + 1i32).to_u64() * 16u64 + (g.target_lane + 1i32).to_u64())
+    h = mix(h, g.jump_count.to_u64())
+    h = mix(h, g.stumble_group.to_u64())
+    h = mix(h, g.revives_this_run.to_u64())
+    h = mix(h, g.profile.mission_set.to_u64())
+    h = mix(h, g.profile.word_mask.to_u64())
+    for v in [
+        g.x, g.y, g.z, g.vy, g.speed, g.lane_t, g.coyote_t, g.glide_t, g.roll_t
+        g.death_delay_t, g.revive_grace_t, g.jetpack_t, g.jetpack_end_z, g.pogo_t
+        g.sneakers_t, g.magnet_t, g.double_score_t, g.mystery_bonus_t, g.double_coins_t
+        g.last_tap_time, g.board_t, g.board_cd, g.shield_t, g.time_attack_left, g.next_chunk_z
+    ] {
+        h = mix_f32(h, v)
+    }
+    for i in 0..g.obstacles.len() {
+        let o = g.obstacles[i]
+        h = mix(h, o.id.to_u64() * 2u64 + (if o.cleared_by_player { 1u64 } else { 0u64 }))
+        h = mix_f32(h, o.z)
+    }
+    for i in 0..g.coins.len() {
+        let c = g.coins[i]
+        if c.collected { continue }
+        h = mix_f32(mix_f32(h, c.x), c.z)
+    }
+    for i in 0..g.pickups.len() {
+        let p = g.pickups[i]
+        h = mix_f32(h, if p.collected { -1.0f32 } else { p.z })
+    }
+    h
+}

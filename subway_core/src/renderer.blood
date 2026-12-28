@@ -1,0 +1,948 @@
+namespace subway_core
+
+@derive(Copy)
+priv struct Palette {
+    fog: u32
+    start: f32
+    end: f32
+    lamp: u32
+    bush: u32
+    zenith: u32
+    glow: u32
+    bed: u32
+    rail: u32
+    wall: u32
+}
+
+priv fn palette(id: u32) -> Palette {
+    if id == 1 {
+        Palette { fog: 0xff864efb, start: 600.0, end: 900.0, lamp: 0xfffff2d7, bush: 0xff00a0f6, zenith: 0xff120934, glow: 0xffed4ceb, bed: 0xff392060, rail: 0xff32fffa, wall: 0xff3d2273 }
+    } else if id == 2 {
+        Palette { fog: 0xffc04c23, start: 550.0, end: 784.0, lamp: 0xfff3de8d, bush: 0xffffc764, zenith: 0xff351135, glow: 0xffffaf48, bed: 0xff693440, rail: 0xffffd55a, wall: 0xff57283b }
+    } else if id == 3 {
+        Palette { fog: 0xff81b9c0, start: 550.0, end: 784.0, lamp: 0xffffffff, bush: 0xff14a565, zenith: 0xff06899f, glow: 0xffd1ffcd, bed: 0xff387779, rail: 0xffcdfff3, wall: 0xff156465 }
+    } else if id == 4 {
+        Palette { fog: 0xff002e7f, start: 520.0, end: 750.0, lamp: 0xffffffff, bush: 0xff22765b, zenith: 0xff080e40, glow: 0xff478cf0, bed: 0xff87abdf, rail: 0xffffffff, wall: 0xff1c4077 }
+    } else if id == 5 {
+        Palette { fog: 0xff998bdb, start: 428.0, end: 784.0, lamp: 0xffffc896, bush: 0xff5d8554, zenith: 0xff483998, glow: 0xffffb9ab, bed: 0xffc8c4f4, rail: 0xfffff5dc, wall: 0xff56497e }
+    } else {
+        Palette { fog: 0xff363593, start: 428.0, end: 784.0, lamp: 0xffffffff, bush: 0xffd2e1f1, zenith: 0xff08174c, glow: 0xff4acffa, bed: 0xff92b9ed, rail: 0xffe3ffff, wall: 0xff28428c }
+    }
+}
+
+priv struct Scene {
+    cam: RailCamera
+    city: u32
+    colors: Palette
+    w: f32
+    h: f32
+    time: f32
+    home: bool
+    lava: bool
+    batch: Vec<RenderTri>
+    limit: u64 = 3500
+}
+
+priv fn submit(mut s: Scene, a: Vec3, b: Vec3, c: Vec3, ca: u32, cb: u32, cc: u32) {
+    if s.batch.len() >= s.limit { return }
+    if a.x < 0.0 && b.x < 0.0 && c.x < 0.0 { return }
+    if a.y < 0.0 && b.y < 0.0 && c.y < 0.0 { return }
+    if a.x > s.w && b.x > s.w && c.x > s.w { return }
+    if a.y > s.h && b.y > s.h && c.y > s.h { return }
+    s.batch.push(RenderTri {
+        ax: a.x, ay: a.y, bx: b.x, by: b.y, cx: c.x, cy: c.y
+        color_a: ca, color_b: cb, color_c: cc, flags: TRI_SHARP_ALL
+    })
+}
+
+priv fn strip(mut s: Scene, a: Vec3, b: Vec3, c: Vec3, d: Vec3, top: u32, bottom: u32) {
+    submit(mut s, a, b, c, top, top, bottom)
+    submit(mut s, a, c, d, top, bottom, bottom)
+}
+
+priv fn fogged(s: Scene, color: u32, d: f32) -> u32 {
+    let t = (d - s.colors.start) / (s.colors.end - s.colors.start)
+    lerp_argb(color, (s.colors.fog & 0xffffff) | (color & 0xff000000), t)
+}
+
+priv fn facet(mut s: Scene, a: Vec3, b: Vec3, c: Vec3, color: u32) {
+    let p = project_rail(s.cam, a)
+    let q = project_rail(s.cam, b)
+    let r = project_rail(s.cam, c)
+    let u = fogged(s, color, p.z)
+    let v = fogged(s, color, q.z)
+    let w = fogged(s, color, r.z)
+    submit(mut s, p, q, r, u, v, w)
+}
+
+priv fn quad(mut s: Scene, a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: u32) {
+    let p = project_rail(s.cam, a)
+    let q = project_rail(s.cam, b)
+    let r = project_rail(s.cam, c)
+    let t = project_rail(s.cam, d)
+    let u = fogged(s, color, p.z)
+    let v = fogged(s, color, q.z)
+    let w = fogged(s, color, r.z)
+    let k = fogged(s, color, t.z)
+    submit(mut s, p, q, r, u, v, w)
+    submit(mut s, p, r, t, u, w, k)
+}
+
+priv fn panel(mut s: Scene, x: f32, y: f32, z: f32, w: f32, h: f32, color: u32) {
+    let l = x - w * 0.5
+    let r = x + w * 0.5
+    quad(mut s, v3(l,y,z), v3(r,y,z), v3(r,y+h,z), v3(l,y+h,z), color)
+}
+
+priv fn floor_strip(mut s: Scene, x: f32, y: f32, z: f32, w: f32, end: f32, color: u32) {
+    let l = x - w * 0.5
+    let r = x + w * 0.5
+    quad(mut s, v3(l,y,z), v3(r,y,z), v3(r,y,end), v3(l,y,end), color)
+}
+
+priv fn flank(mut s: Scene, x: f32, y: f32, z: f32, h: f32, end: f32, color: u32) {
+    quad(mut s, v3(x,y,z), v3(x,y+h,z), v3(x,y+h,end), v3(x,y,end), color)
+}
+
+// Top, camera-facing side and nose, in painter order. Width is centered on x.
+priv fn block(mut s: Scene, x: f32, y: f32, z: f32, w: f32, h: f32, depth: f32, color: u32) {
+    let end = z + depth
+    if end <= s.cam.eye.z + 1.0 { return }
+    let front = std.num.max(z, s.cam.eye.z + 1.0)
+    let side = if x < s.cam.eye.x { x + w*0.5 } else { x - w*0.5 }
+    let shade = if x < s.cam.eye.x { 0.31f32 } else { 0.18f32 }
+    if s.cam.eye.y > y+h {
+        floor_strip(mut s, x, y+h, front, w, end, lerp_argb(color, 0xffedffff, 0.32))
+    } else if s.cam.eye.y < y {
+        floor_strip(mut s, x, y, front, w, end, lerp_argb(color, 0xff110633, 0.48))
+    }
+    if std.f32.abs(x - s.cam.eye.x) > w*0.5 {
+        flank(mut s, side, y, front, h, end, lerp_argb(color, 0xff130f40, shade))
+    }
+    if z >= front { panel(mut s, x,y,z,w,h,color) }
+}
+
+pub fn render_frame(mut g: Game) {
+    let home = g.screen == SCREEN_HOME || g.screen >= SCREEN_SHOP
+    let w = g.viewport_w
+    let h = g.viewport_h
+    let t = if home { g.menu_time } else { g.elapsed_run_time.to_f32() }
+    let orbit = 0.038f32 + 0.054f32 * std.f32.sin(t * 0.42)
+    let pullback = if g.motor_state == .Dead { g.chaser_dist*0.85 }
+        else if g.screen == SCREEN_ENTER_RUN { g.enter_run_t*15.0 }
+        else { 0.0f32 }
+    let eye = if home { v3(-20.0*orbit, 6.1+0.25*std.f32.sin(t), -20.0) }
+        else { v3(g.cam_x,g.cam_y,g.cam_z-pullback) }
+    let yaw = if home { orbit } else { 0.0f32 }
+    let pitch = if home { 0.0f32 } else { 0.38f32 }
+    let f = if home { h*0.72 } else { std.num.min(h*0.7413, w*1.03) }
+    let cy = if home { h*0.465 } else { h*0.81 - f*0.435 }
+    let camera = RailCamera {
+        eye: eye, bend_x: g.bend_x, bend_y: g.bend_y, focus: f
+        center_x: w*0.5 + g.shake_t*std.f32.sin(87.0*t)*h*0.035, center_y: cy
+        pitch_sin: std.f32.sin(pitch), pitch_cos: std.f32.cos(pitch)
+        yaw_sin: std.f32.sin(yaw), yaw_cos: std.f32.cos(yaw)
+    }
+    g.tris.clear()
+    let s = Scene {
+        cam: camera, city: g.profile.selected_city, colors: palette(g.profile.selected_city)
+        lava: g.profile.selected_mode == MODE_FLOOR_IS_LAVA || g.profile.selected_city == CITY_FLOOR_IS_LAVA
+        w: w, h: h, time: t, home: home, batch: std.mem.take(mut g.tris)
+    }
+    sky(mut s)
+    track(mut s)
+    s.limit = 3000
+    if !home { objects(mut s,g) }
+    cast_and_fx(mut s,g)
+    g.tris = std.mem.take(mut s.batch)
+}
+
+priv fn screen_band(mut s: Scene, y: f32, end: f32, a: u32, b: u32) {
+    let w = s.w
+    strip(mut s,v3(0.0,y,0.0),v3(w,y,0.0),v3(w,end,0.0),v3(0.0,end,0.0),a,b)
+}
+
+priv fn glow_disk(mut s: Scene,x: f32,y: f32,r: f32,center: u32,rim: u32) {
+    let a = v3(x,y,0.0)
+    let b = v3(x+r,y,0.0)
+    for i in 1..=24 {
+        let phase = i.to_f32()*0.2617994
+        let c = v3(x+r*std.f32.cos(phase),y+r*std.f32.sin(phase),0.0)
+        submit(mut s,a,b,c,center,rim,rim)
+        b = c
+    }
+}
+
+priv fn sky(mut s: Scene) {
+    let w = s.w
+    let h = s.h
+    let p = s.colors
+    let horizon = std.num.max(0.22f32*h,s.cam.center_y-s.cam.focus*0.28)
+    let edge = if s.home { h*0.52 } else { horizon }
+    let mid = lerp_argb(p.zenith,p.glow,0.48)
+    screen_band(mut s,0.0,edge*0.6,p.zenith,mid)
+    screen_band(mut s,edge*0.6,edge*0.83,mid,p.glow)
+    screen_band(mut s,edge*0.83,edge,p.glow,p.fog)
+    screen_band(mut s,edge,h,p.fog,p.bed)
+    if s.city == 0 {
+        for j in 0..2 {
+            let k = j.to_f32()
+            let a = v3(0.0,0.0,0.0)
+            let b = a
+            for i in 0..=28 {
+                let u = i.to_f32()/28.0
+                let t = s.time*0.32 + 4.0*k
+                let y = edge*(0.42+0.12*std.f32.sin(9.0*u+t)+0.06*std.f32.sin(13.0*u+t)+0.18*k)
+                let c = v3(w*u,y-edge*(0.28+0.1*std.f32.cos(25.0*u+t)),0.0)
+                let d = v3(w*u,y,0.0)
+                let tint = if j == 0 { 0xba39ffcd } else { 0x865ce6ff }
+                if i > 0 { strip(mut s,a,c,d,b,0x001ccfb8,tint) }
+                a = c
+                b = d
+            }
+        }
+    }
+    let sun = if s.city == 2 || s.city == 5 { 0xffffd577 } else { 0xffceffff }
+    let radius = std.num.min(h*0.055,w*0.075)
+    glow_disk(mut s,w*0.78,edge*0.43,radius*2.5,0x99dfffff,0x00bcffff)
+    glow_disk(mut s,w*0.78,edge*0.43,radius,0xffffffff,sun)
+    for i in 0..70 {
+        let x = ((i*307)%997).to_f32()*w*0.001
+        let y = ((i*173)%809).to_f32()*edge*0.001
+        let r = h*(0.0012+0.0008*std.f32.sin(s.time*1.7+i.to_f32()))
+        if s.city == 3 || s.city == 5 {
+            if i%7 == 0 {
+                strip(mut s,v3(x,y,0.0),v3(x+0.08*w,y,0.0),v3(x+0.13*w,y+r*5.0,0.0),v3(x-0.04*w,y+r*5.0,0.0),0x79ffffff,0x26ffffff)
+            }
+        } else {
+            let color = if s.city == 2 { 0xffffc45a } else { 0xffeeffff }
+            submit(mut s,v3(x-r,y+r,0.0),v3(x+r,y+r,0.0),v3(x,y-r,0.0),color,color,color)
+        }
+    }
+}
+
+priv fn tower(mut s: Scene, side: f32, z: f32, index: u32) {
+    let p = s.colors
+    let h = 36.0f32 + ((index*17)%71).to_f32()
+    let x = side*(41.0+((index*9)%17).to_f32())
+    let base = lerp_argb(p.wall,p.glow,(index%4).to_f32()*0.086)
+    let light = if s.city >= 4 || s.city == 2 { 0xffffc75e } else if index%2 == 0 { 0xff86faff } else { 0xffffac72 }
+    let cap = if s.city == 0 || s.city >= 4 { 0xffccf6ff } else { p.bush }
+    block(mut s,x+side*21.0,-1.0,z,42.0,h,44.0,base)
+    flank(mut s,x,h-3.0,z,3.0,z+44.0,cap)
+    panel(mut s,x+side*21.0,h-3.0,z,42.0,3.0,cap)
+    let near = z - s.cam.eye.z < 200.0
+    let rows = if near { 5u32 } else { 1u32 }
+    for j in 0..rows {
+        let y = h - 12.0 - j.to_f32()*10.0
+        if y < 3.0 { break }
+        let window = if (index+j)%3 == 1 { 0xff203462 } else { light }
+        flank(mut s,x,y,z+4.0,4.5,z+18.0,window)
+        flank(mut s,x,y,z+22.0,4.5,z+39.0,window)
+        panel(mut s,x+side*14.0,y,z,19.0,4.5,window)
+    }
+    if near {
+        let neon = if index%2 == 0 { 0xffff5798 } else { 0xff50fffb }
+        block(mut s,x-side*1.0,10.0,z+4.0,3.0,23.0,6.0,0xff15184b)
+        panel(mut s,x-side*1.0,11.0,z+4.0,1.4,21.0,neon)
+        flank(mut s,x-side*2.5,12.0,z+5.0,19.0,z+9.0,neon)
+    }
+    if s.city == 3 {
+        for i in 0..4 {
+            let a = z+i.to_f32()*10.0
+            facet(mut s,v3(x,h,a),v3(x,h,a+11.0),v3(x-5.0*side,h*0.54,a+5.0),0xff54dd65)
+        }
+    }
+}
+
+priv fn gantry(mut s: Scene,z: f32) {
+    let light = if s.city >= 4 { 0xffffce67 } else { s.colors.rail }
+    for j in 0..2 {
+        let side = j.to_f32()*2.0-1.0
+        let x = side*34.0
+        block(mut s,x,0.0,z,2.0,46.0,2.0,0xff233967)
+        quad(mut s,v3(x,34.0,z),v3(x,37.0,z),v3(x*0.76,45.0,z),v3(x*0.68,45.0,z),0xff334a77)
+        panel(mut s,x,1.0,z,1.1,30.0,light)
+        panel(mut s,side*21.0,41.5,z,9.0,1.5,light)
+        panel(mut s,side*21.0,40.0,z,12.0,3.0,0x48ffefd1)
+        if s.city >= 4 && z-s.cam.eye.z < 275.0 {
+            for i in 0..3 {
+                let a = side*(5.0+10.0*i.to_f32())
+                panel(mut s,a,38.0,z,0.4,5.0,0xff253664)
+                block(mut s,a,35.5,z,2.6,4.0,2.0,0xffff9b39)
+                panel(mut s,a,36.0,z,1.7,3.0,0xffffee92)
+                panel(mut s,a,33.5,z,6.8,7.8,0x32ffcc49)
+            }
+        }
+    }
+    block(mut s,0.0,43.0,z,71.0,3.0,2.0,0xff27365e)
+    panel(mut s,0.0,45.0,z,71.0,1.0,light)
+}
+
+priv fn track(mut s: Scene) {
+    let eye = s.cam.eye.z
+    let p = s.colors
+    let origin = std.f32.floor(eye/48.0)*48.0
+    let lava = s.lava
+    let ground = if lava { 0xffff5716 } else { p.bed }
+    for k in 0..21 {
+        let z = origin + (20.0-k.to_f32())*48.0
+        let end = z+48.0
+        if end < eye+1.0 || z-eye > p.end { continue }
+        let a = std.num.max(eye+1.0,z)
+        let index = (z/48.0+1000.0).to_u32()
+        let near = z-eye < 190.0
+        floor_strip(mut s,0.0,-0.4,a,330.0,end,ground)
+        if z-eye > 408.0 {
+            floor_strip(mut s,0.0,0.0,a,60.0,end,lerp_argb(p.bed,0xff0d1144,0.44))
+            for j in 0..2 {
+                let dir = j.to_f32()*2.0-1.0
+                floor_strip(mut s,dir*30.0,0.4,a,2.0,end,p.rail)
+                let high = 45.0f32 + ((index*17+j.to_u32()*33)%54).to_f32()
+                panel(mut s,dir*68.0,0.0,z,60.0,high,p.wall)
+            }
+            continue
+        }
+        for j in 0..3 {
+            let x = (j.to_f32()-1.0)*20.0
+            floor_strip(mut s,x,0.0,a,16.4,end,lerp_argb(p.bed,0xff0d1144,0.44))
+            if near {
+                for i in 0..6 {
+                    let q = z+8.0*i.to_f32()
+                    if q >= a { floor_strip(mut s,x,0.1,q,14.0,q+2.6,0xff3b3d63) }
+                }
+            }
+            for i in 0..2 {
+                let b = x-5.0+10.0*i.to_f32()
+                if near { floor_strip(mut s,b,0.2,a,1.7,end,0xff16234d) }
+                floor_strip(mut s,b,0.45,a,0.88,end,p.rail)
+            }
+        }
+        for j in 0..2 {
+            let dir = j.to_f32()*2.0-1.0
+            block(mut s,dir*34.0,0.0,z,6.5,2.4,48.0,p.wall)
+            floor_strip(mut s,dir*31.0,2.5,a,1.0,end,p.rail)
+            if lava { floor_strip(mut s,dir*10.0,0.0,a,1.8,end,0xffffcf21) }
+            if z > eye+2.0 && z-eye < p.end { tower(mut s,dir,z,index+13*j.to_u32()) }
+        }
+        if index%4 == 0 && z > eye+8.0 && z-eye < p.end {
+            gantry(mut s,z)
+        }
+    }
+}
+
+
+// Night express livery, with illuminated destination board and split cab glass.
+priv fn express(mut s: Scene,x: f32,z: f32,w: f32,length: f32,variant: u32,moving: bool) {
+    let p = s.colors
+    let end = z+length
+    let front = std.num.max(s.cam.eye.z+2.0,z)
+    let color = if moving { 0xffff4852u32 } else if variant%4 == 0 { 0xff2f87ec } else if variant%4 == 1 { 0xfffe8852 } else if variant%4 == 2 { 0xff984cef } else { 0xff09bda6 }
+    let roof = lerp_argb(p.rail,0xffb7c4e9,0.39)
+    let side = if x < s.cam.eye.x { x+w*0.5 } else { x-w*0.5 }
+    let near = front - s.cam.eye.z < 300.0
+    floor_strip(mut s,x,0.6,front,w+2.0,end,0x99101637)
+    block(mut s,x,0.6,z,w,26.4,length,color)
+    block(mut s,x,27.0,z,w-0.8,1.0,length,roof)
+    if !near {
+        panel(mut s,x,12.0,z,w*0.92,12.8,0xff102043)
+        panel(mut s,x,5.0,z,w,4.0,if moving { 0xffffef62 } else { roof })
+        return
+    }
+    if s.cam.eye.y > 28.0 {
+        floor_strip(mut s,x,28.0,front,w*0.64,end,0xff8396be)
+        floor_strip(mut s,x,28.0,front,w*0.58,end,0xffbecce1)
+    }
+    if std.f32.abs(x-s.cam.eye.x) > w*0.5 {
+        flank(mut s,side,4.0,front,8.0,end,roof)
+        flank(mut s,side,14.0,front,9.0,end,0xff172348)
+        if near {
+            let q = end-14.0
+            while q > front-14.0 {
+                let a = std.num.max(q,front)
+                if a < q+11.0 { flank(mut s,side,15.0,a,7.0,q+11.0,0xff4982ae) }
+                q -= 14.0
+            }
+        }
+    }
+    if front > z { return }
+    panel(mut s,x,1.0,z,w,3.0,0xff1e264a)
+    panel(mut s,x,5.0,z,w,5.0,roof)
+    panel(mut s,x,12.0,z,w*0.92,12.8,0xff102043)
+    if near {
+        panel(mut s,x,23.0,z,6.4,1.0,0xffffcc52)
+        panel(mut s,x,1.5,z,5.0,2.5,0xff38477a)
+    }
+    for j in 0..2 {
+        let dir = 2.0*j.to_f32()-1.0
+        let a = x+w*0.225*dir
+        panel(mut s,a,13.0,z,w*0.4,9.0,0xff315487)
+        if near {
+            facet(mut s,v3(a-w*0.2,22.0,z),v3(a+w*0.2,22.0,z),v3(a-w*0.2,15.0,z),0xff4e9fcb)
+            let b = x+w*0.47*dir
+            quad(mut s,v3(x,3.0,z),v3(b,7.0,z),v3(b,9.0,z),v3(x,5.0,z),color)
+        }
+        let b = x+w*0.32*dir
+        panel(mut s,b,6.5,z,4.8,3.8,0xff202548)
+        if moving {
+            panel(mut s,b,4.0,z,8.4,9.0,0x75ffdd39)
+            panel(mut s,b,6.2,z,5.4,4.5,0xffffd02f)
+        }
+        panel(mut s,b,7.1,z,3.7,2.5,if moving { 0xffffffff } else { p.lamp })
+    }
+}
+
+priv fn bush(mut s: Scene,x: f32,y: f32,z: f32,r: f32,color: u32) {
+    let crown = v3(x,y+r*1.5,z)
+    let tip = v3(x-r*0.28,y+r*0.64,z-r*0.6)
+    let left = v3(x-r,y+r*0.36,z)
+    let right = v3(x+r,y+r*0.36,z)
+    let base = v3(x,y,z-r*0.36)
+    facet(mut s,crown,left,tip,lerp_argb(color,0xffffffff,0.4))
+    facet(mut s,crown,tip,right,color)
+    facet(mut s,left,base,tip,lerp_argb(color,0xff162450,0.27))
+    facet(mut s,tip,base,right,lerp_argb(color,0xff162450,0.5))
+}
+
+priv fn question(mut s: Scene,x: f32,y: f32,z: f32,r: f32) {
+    panel(mut s,x,y+5.0*r,z,4.0*r,r,0xffffffff)
+    panel(mut s,x+1.5*r,y+3.0*r,z,r,2.0*r,0xffffffff)
+    panel(mut s,x+0.5*r,y+2.5*r,z,2.0*r,r,0xffffffff)
+    panel(mut s,x,y+1.8*r,z,r,r,0xffffffff)
+    panel(mut s,x,y,z,r,r,0xffffffff)
+}
+
+priv fn obstacle(mut s: Scene,o: Obstacle) {
+    let x = o.x
+    let y = o.y
+    let z = o.z
+    let w = o.width
+    let l = o.length
+    let k = o.kind
+    if k == .StaticTrain || k == .MovingTrain {
+        express(mut s,x,z,w,l,o.color_variant,k == .MovingTrain)
+    } else if k == .Ramp {
+        let a = std.num.max(z,s.cam.eye.z+1.0)
+        let h = ROOF_HEIGHT
+        let top = z+l
+        let base = h*(a-z)/l
+        for j in 0..2 {
+            let dx = (j.to_f32()-0.5)*w
+            quad(mut s,v3(x+dx,0.0,a),v3(x+dx,base,a),v3(x+dx,h,top),v3(x+dx,0.0,top),0xffad452a)
+        }
+        let r = w*0.5
+        quad(mut s,v3(x-r,base,a),v3(x+r,base,a),v3(x+r,h,top),v3(x-r,h,top),0xffff8726)
+        for j in 0..4 {
+            let t = j.to_f32()*0.25
+            if z+l*t < a { continue }
+            for i in 0..2 {
+                let dx = (i.to_f32()-0.5)*w
+                quad(mut s,v3(x+dx,h*t,z+l*t),v3(x,h*(t+0.1),z+l*(t+0.1)),v3(x,h*(t+0.2),z+l*(t+0.2)),v3(x+dx,h*(t+0.1),z+l*(t+0.1)),0xffffed6a)
+            }
+        }
+    } else if k == .Bush {
+        let c = s.colors.bush
+        bush(mut s,x-3.0,y,z,4.6,c)
+        bush(mut s,x+3.0,y,z,4.0,c)
+        bush(mut s,x,y,z-1.0,5.4,c)
+    } else if k == .Pillar || k == .TunnelWall {
+        block(mut s,x,y,z,w,o.height,l,0xff50648c)
+        panel(mut s,x,y,z,w*0.55,o.height,0xff374569)
+        panel(mut s,x,y+1.0,z,w,2.0,0xffffb735)
+        if k == .TunnelWall {
+            block(mut s,x,y+o.height-3.0,z,w+9.0,4.0,l,0xff213259)
+            panel(mut s,x,y+o.height-3.0,z,w+9.0,1.0,0xff4cfffc)
+        }
+    } else if k == .MysteryHurdle && !o.revealed {
+        block(mut s,x,y,z,w,19.0,l,0xff7122e9)
+        panel(mut s,x,y+1.0,z,w-2.0,17.0,0xffb634ff)
+        question(mut s,x,y+3.0,z,2.0)
+    } else {
+        let high = k == .HighBarrier || (k == .MysteryHurdle && y >= 6.0)
+        let low = k == .LowBarrier || (k == .MysteryHurdle && o.height <= 10.0)
+        let bottom = if high { 6.0f32 } else { 0.0f32 }
+        let top = if high { 18.0f32 } else if low { 10.0 } else { 22.0 }
+        if high {
+            block(mut s,x-w*0.45,0.0,z,1.6,top,l,0xff233250)
+            block(mut s,x+w*0.45,0.0,z,1.6,top,l,0xff233250)
+        }
+        block(mut s,x,bottom,z,w,top-bottom,l,0xffbb163c)
+        panel(mut s,x,bottom+1.0,z,w,top-bottom-2.0,0xffff3845)
+        for i in 0..3 {
+            let b = x-w*0.5+i.to_f32()*w/3.0
+            quad(mut s,v3(b,bottom+1.0,z),v3(b+w*0.16,bottom+1.0,z),v3(b+w*0.33,top-1.0,z),v3(b+w*0.17,top-1.0,z),0xfffff5df)
+        }
+        panel(mut s,x,top-1.0,z,w,1.0,0xffffd365)
+    }
+}
+
+
+priv fn disc(mut s: Scene,x: f32,y: f32,z: f32,r: f32,scale: f32,tilt: f32,color: u32,lit: u32) {
+    let a = v3(x,y,z)
+    let dx = r
+    let dy = 0.0f32
+    let b = v3(x+dx*scale,y,z+dx*tilt)
+    for j in 0..8 {
+        let next = (dx-dy)*0.7071068
+        dy = (dx+dy)*0.7071068
+        dx = next
+        let c = v3(x+dx*scale,y+dy,z+dx*tilt)
+        facet(mut s,a,b,c,if j < 3 { lit } else { color })
+        b = c
+    }
+}
+
+priv fn halo(mut s: Scene,x: f32,y: f32,z: f32,r: f32,color: u32) {
+    let a = v3(x+r,y,z)
+    let b = v3(x+r*0.91,y,z)
+    for j in 1..=16 {
+        let t = j.to_f32()*0.3926991
+        let dx = r*std.f32.cos(t)
+        let dy = r*std.f32.sin(t)
+        let c = v3(x+dx,y+dy,z)
+        let d = v3(x+0.91*dx,y+0.91*dy,z)
+        quad(mut s,a,b,d,c,color)
+        a = c
+        b = d
+    }
+}
+
+priv fn coin(mut s: Scene,x: f32,y: f32,z: f32) {
+    let t = s.time*4.5+z*0.023
+    let spin = std.f32.sin(t)
+    let w = 0.26f32+0.74*std.f32.abs(std.f32.cos(t))
+    if z-s.cam.eye.z > 160.0 || s.batch.len() > 2450 {
+        quad(mut s,v3(x-2.5*w,y,z),v3(x,y+2.9,z),v3(x+2.5*w,y,z),v3(x,y-2.9,z),0xffffd032)
+        return
+    }
+    floor_strip(mut s,x,0.52,z-0.9,3.0,z+0.9,0x72232544)
+    disc(mut s,x+0.44*spin,y-0.18,z+0.4,2.65,w,spin,0xffcc550d,0xffffa112)
+    disc(mut s,x,y,z,2.55,w,spin,0xffffae0e,0xfffff584)
+    if z-s.cam.eye.z < 125.0 {
+        disc(mut s,x,y,z-0.08,1.94,w,spin,0xffffdf27,0xffffb018)
+        panel(mut s,x,y-1.2,z-0.16,0.86*w,2.4,0xffe78a12)
+        panel(mut s,x-w,y+1.2,z,1.1*w,0.42,0xffffffff)
+        panel(mut s,x-w,y+0.89,z,0.4*w,1.1,0xffffffff)
+    }
+}
+
+// Pixel lettering for the word hunt. Each digit encodes one three-bit row.
+priv fn letter_tile(mut s: Scene,x: f32,y: f32,z: f32,profile: SaveProfile) {
+    let word = daily_word(profile.word_streak)
+    let next = std.num.min(letters_found(profile.word_mask).to_u64(),word.len()-1)
+    let index = (word.byte(next)-65u8).to_u64()
+    let glyphs = [
+        0x25755u32, 0x65656u32, 0x34443u32, 0x65556u32, 0x74647u32, 0x74644u32,
+        0x34553u32, 0x55755u32, 0x72227u32, 0x11152u32, 0x55655u32, 0x44447u32,
+        0x57755u32, 0x57775u32, 0x25552u32, 0x65644u32, 0x25573u32, 0x65655u32,
+        0x34316u32, 0x72222u32, 0x55557u32, 0x55552u32, 0x55775u32, 0x55255u32,
+        0x55222u32, 0x71247u32
+    ]
+    let bits = glyphs[index]
+    for row in 0..5 {
+        for col in 0..3 {
+            if (bits & (1u32 << col.to_u32())) != 0 {
+                panel(mut s,x+1.55*(1.0-col.to_f32()),y-3.0+row.to_f32()*1.2,z,1.55,1.2,0xffffffff)
+            }
+        }
+        bits = bits >> 4u32
+    }
+}
+
+priv fn pickup(mut s: Scene,p: Pickup,profile: SaveProfile) {
+    let x = p.x
+    let z = p.z
+    let y = p.y+0.8*std.f32.sin(s.time*4.0+z)
+    let k = p.kind
+    let ice = 0xff80ffffu32
+    let gold = 0xffffd840u32
+    let jade = 0xff42fb8au32
+    let red = 0xffff324eu32
+    let tint = if k == .Magnet || k == .Jetpack { red } else if k == .Sneakers || k == .TimeBonus { jade } else if k == .Shield || k == .DailyLetter { ice } else { gold }
+    disc(mut s,x,y,z,6.5,1.0,0.0,0xb51c1a54,0xb5354080)
+    if z-s.cam.eye.z < 300.0 {
+        halo(mut s,x,y,z,6.4+0.42*std.f32.sin(s.time*6.0),tint)
+    }
+    if k == .Magnet || k == .Jetpack {
+        let magnet = k == .Magnet
+        block(mut s,x,y-2.8,z,5.8,2.4,1.8,if magnet { red } else { ice })
+        for j in 0..2 {
+            let a = x-2.5+5.0*j.to_f32()
+            block(mut s,a,y-2.8,z,2.4,6.4,2.4,red)
+            panel(mut s,a,y+1.7,z,2.4,1.9,0xffffffff)
+            if !magnet { facet(mut s,v3(a-1.1,y-2.8,z),v3(a+1.1,y-2.8,z),v3(a,y-5.0,z),gold) }
+        }
+    } else if k == .Sneakers {
+        block(mut s,x-1.0,y-2.0,z,4.0,5.0,3.0,jade)
+        block(mut s,x+0.75,y-2.6,z,7.5,2.6,3.0,jade)
+        panel(mut s,x+0.75,y-2.9,z,7.5,0.9,0xffffffff)
+        for j in 0..3 {
+            let a = y+j.to_f32()*1.2
+            facet(mut s,v3(x,a,z),v3(x-4.5,a+1.7,z),v3(x-2.8,a,z),0xffffffff)
+        }
+    } else if k == .Shield {
+        disc(mut s,x,y,z,4.4,1.0,0.0,0xff159fff,ice)
+        disc(mut s,x-1.5,y+1.5,z,1.0,1.2,0.0,0xffffffff,0xffffffff)
+    } else if k == .PogoStick {
+        panel(mut s,x,y-4.5,z,1.2,8.0,0xffd4eeff)
+        panel(mut s,x,y+3.0,z,6.0,1.3,red)
+        for j in 0..4 {
+            let a = y-3.1+j.to_f32()*1.25
+            quad(mut s,v3(x-2.0,a,z),v3(x+2.0,a+0.8,z),v3(x+2.0,a+1.6,z),v3(x-2.0,a+0.8,z),gold)
+        }
+    } else if k == .TimeBonus {
+        for j in 0..2 {
+            let a = y-3.0+j.to_f32()*6.0
+            facet(mut s,v3(x-2.8,a,z),v3(x+2.8,a,z),v3(x,y,z),jade)
+            panel(mut s,x,a-0.45,z,7.0,0.9,0xffffffff)
+        }
+    } else if k == .Key {
+        disc(mut s,x-1.8,y+1.0,z,2.6,1.0,0.0,ice,ice)
+        disc(mut s,x-1.8,y+1.0,z,1.2,1.0,0.0,0xff20457c,0xff20457c)
+        panel(mut s,x+1.6,y,z,5.0,1.4,ice)
+        panel(mut s,x+3.2,y-1.8,z,1.8,2.0,ice)
+    } else if k == .DoubleScore {
+        for j in 0..5 {
+            let a = j.to_f32()*1.256637
+            facet(mut s,v3(x+5.6*std.f32.sin(a),y+5.6*std.f32.cos(a),z),v3(x+3.4*std.f32.sin(a+1.9),y+3.4*std.f32.cos(a+1.9),z),v3(x+3.4*std.f32.sin(a-1.9),y+3.4*std.f32.cos(a-1.9),z),gold)
+        }
+        for j in 0..3 { panel(mut s,x-1.0,y-1.9+j.to_f32()*1.7,z,2.3,0.7,0xff7b3418) }
+        panel(mut s,x-0.2,y,z,0.7,1.6,0xff7b3418)
+        panel(mut s,x-1.8,y-1.5,z,0.7,1.6,0xff7b3418)
+        for j in 0..2 {
+            let a = 1.0f32-2.0*j.to_f32()
+            quad(mut s,v3(x+0.5,y+a,z),v3(x+1.2,y+a,z),v3(x+2.7,y-a,z),v3(x+2.0,y-a,z),0xff7b3418)
+        }
+    } else if k == .DailyLetter {
+        block(mut s,x,y-4.0,z,8.0,8.0,2.5,0xff00aeea)
+        letter_tile(mut s,x,y,z,profile)
+    } else if k == .Coin { coin(mut s,x,y,z) }
+    else {
+        block(mut s,x,y-4.0,z,8.0,8.0,4.0,if k == .MysteryBox { 0xffff9e12 } else { 0xffac3fec })
+        question(mut s,x,y-3.0,z,1.0)
+    }
+}
+
+@derive(Copy)
+priv struct DrawItem {
+    depth: f32
+    pool: u32
+    index: u64
+}
+
+priv fn objects(mut s: Scene,g: Game) {
+    let list: Vec<DrawItem> = []
+    let eye = s.cam.eye.z
+    for i in 0..g.obstacles.len() {
+        let o = g.obstacles[i]
+        if o.active && o.z+o.length > eye+10.0 && o.z < eye+950.0 {
+            // The roof and ramp carry other objects. Paint their support surface first.
+            let support = o.kind == .StaticTrain || o.kind == .MovingTrain || o.kind == .Ramp
+            let depth = if support { o.z+o.length } else { o.z }
+            list.push(DrawItem { depth: depth, pool: 0, index: i })
+        }
+    }
+    for i in 0..g.coins.len() {
+        let c = g.coins[i]
+        if !c.collected && c.z > eye+10.0 && c.z < eye+950.0 {
+            list.push(DrawItem { depth: c.z, pool: 1, index: i })
+        }
+    }
+    for i in 0..g.pickups.len() {
+        let p = g.pickups[i]
+        if !p.collected && p.z > eye+10.0 && p.z < eye+950.0 {
+            list.push(DrawItem { depth: p.z, pool: 2, index: i })
+        }
+    }
+    list.sort_by { a,b =>
+        if a.depth > b.depth { .Less } else if a.depth < b.depth { .Greater } else { .Equal }
+    }
+    for item in list {
+        if item.pool == 0 {
+            obstacle(mut s,g.obstacles[item.index])
+        } else if item.pool == 1 {
+            let c = g.coins[item.index]
+            coin(mut s,c.x,c.y,c.z)
+        } else { pickup(mut s,g.pickups[item.index],g.profile) }
+    }
+}
+
+
+priv fn kit(id: u32) -> u32 {
+    if id == 0 { 0xffff6826 }
+    else if id == 1 { 0xff1be3df }
+    else if id == 2 { 0xffff4782 }
+    else if id == 3 { 0xffa16bff }
+    else if id == 4 { 0xffb0f226 }
+    else if id == 5 { 0xffffc734 }
+    else if id == 6 { 0xff3179ff }
+    else { 0xfffcf8ff }
+}
+
+// Chamfered front plates on the courier's jacket and helmet.
+priv fn plate(mut s: Scene,x: f32,y: f32,z: f32,w: f32,h: f32,r: f32,color: u32) {
+    let l = x-w*0.5
+    let b = x+w*0.5
+    panel(mut s,x,y+r,z,w,h-2.0*r,color)
+    quad(mut s,v3(l,y+r,z),v3(b,y+r,z),v3(b-r,y,z),v3(l+r,y,z),color)
+    quad(mut s,v3(l,y+h-r,z),v3(b,y+h-r,z),v3(b-r,y+h,z),v3(l+r,y+h,z),color)
+}
+
+priv fn helmet(mut s: Scene,x: f32,y: f32,z: f32,color: u32,guard: bool) {
+    let ink = 0xff111a3au32
+    let white = 0xffe9fbffu32
+    let visor = if guard { 0xffff6666u32 } else { 0xff43fffe }
+    let shell = if guard { 0xff424e78u32 } else { white }
+    let front = z-1.88
+    block(mut s,x,y+0.28,z-1.55,4.6,3.65,3.4,shell)
+    plate(mut s,x,y,front,5.0,4.1,0.84,ink)
+    plate(mut s,x,y+0.16,front,4.78,3.96,0.8,shell)
+    if s.home {
+        plate(mut s,x,y+0.39,front-0.04,4.39,2.88,0.63,0xff7a98bc)
+        plate(mut s,x,y+0.56,front-0.06,4.17,2.62,0.56,ink)
+        facet(mut s,v3(x-1.86,y+2.85,front-0.1),v3(x+1.67,y+2.85,front-0.1),v3(x-1.86,y+1.49,front-0.1),0xff23416c)
+        let blink = if std.f32.sin(s.time*2.1) > 0.988 { 0.15f32 } else { 1.02 }
+        for j in 0..2 {
+            let a = x-0.84+1.68*j.to_f32()
+            plate(mut s,a,y+1.78-blink*0.5,front-0.14,0.51,blink,blink*0.21,visor)
+            panel(mut s,a,y+1.76+blink*0.19,front-0.15,0.33,blink*0.22,white)
+            panel(mut s,x+(a-x)*1.52,y+1.04,front-0.12,0.51,0.16,0xffff845b)
+        }
+    } else {
+        block(mut s,x,y+1.0,front-0.16,4.75,0.74,0.3,ink)
+        panel(mut s,x,y+1.17,front-0.17,2.4,0.35,visor)
+        floor_strip(mut s,x,y+3.97,z-1.55,0.9,z+1.85,color)
+    }
+    for j in 0..2 {
+        let dir = j.to_f32()*2.0-1.0
+        block(mut s,x+dir*2.44,y+0.93,z-1.25,0.61,1.87,1.99,ink)
+        panel(mut s,x+dir*2.47,y+1.21,z-1.31,0.54,1.33,color)
+        if !guard {
+            let a = x+dir*2.34
+            facet(mut s,v3(a,y+2.87,z-1.3),v3(a,y+4.96,z-0.5),v3(x+dir*0.65,y+3.82,z-1.3),ink)
+            facet(mut s,v3(a-dir*0.18,y+3.28,z-1.36),v3(a-dir*0.18,y+4.57,z-0.55),v3(x+dir*1.18,y+3.79,z-1.36),color)
+        }
+    }
+    plate(mut s,x,y+3.0,front-0.2,4.02,0.62,0.2,color)
+    panel(mut s,x-0.35,y+3.0,front-0.22,0.37,0.62,white)
+}
+
+priv fn deck(mut s: Scene,x: f32,y: f32,z: f32,id: u32) {
+    let color = kit((id+1)%8)
+    let tail = z-7.0-std.f32.sin(28.0*s.time)
+    for i in 0..2 {
+        let a = x-1.54+3.08*i.to_f32()
+        facet(mut s,v3(a-0.8,y,z),v3(a+0.8,y,z),v3(a,y,tail-3.0),color)
+        facet(mut s,v3(a-0.45,y,z),v3(a+0.45,y,z),v3(a,y,tail),0xffddffff)
+    }
+    block(mut s,x,y,z-3.9,5.8,0.72,8.2,color)
+    floor_strip(mut s,x,y+0.73,z-3.55,5.2,z+3.85,0xff192545)
+    floor_strip(mut s,x,y+0.76,z-3.55,1.1,z+3.85,color)
+    panel(mut s,x,y+0.18,z-3.95,4.1,0.28,0xffe5ffff)
+}
+
+priv fn courier(mut s: Scene,g: Game,guard: bool) {
+    let home = s.home
+    let x = if home { 0.0f32 } else if guard { g.chaser_x } else { g.x }
+    let z = if home { 0.0f32 } else if guard { g.z-g.chaser_dist } else { g.z }
+    let base = if home { 0.0f32 } else if guard { g.chaser_y } else { g.y }
+    let state = g.motor_state
+    let board = !guard && (g.screen == SCREEN_BOARDS || (!home && g.board_t > 0.0))
+    let air = !home && !guard && (state == .Jumping || state == .Falling || state == .Pogo)
+    let flying = !home && !guard && state == .Flying
+    let tuck = !home && !guard && (state == .Rolling || state == .Diving || state == .Dead)
+    let phase = if home { 1.8*s.time } else { g.anim_phase }
+    let stride = if board || home || tuck { 0.0f32 } else if air { 0.91 } else { std.f32.sin(phase) }
+    let lean = if home { 0.22*std.f32.sin(phase*0.73) } else if !guard && g.lane_changing { (lane_center_x(g.target_lane)-x)*0.079 } else { 0.0f32 }
+    let y = base+if board { 1.13f32 } else { 0.45 }
+    let bob = if home { 0.13*std.f32.sin(phase) } else { 0.37*std.f32.abs(stride) }
+    let chest = y+bob+if tuck { 0.45f32 } else { 2.84 }
+    let head = chest+if tuck { 0.0f32 } else { 2.93 }
+    let ink = 0xff172344u32
+    let color = if guard { 0xff334c8eu32 } else { kit(g.profile.selected_char) }
+    let boots = if !home && !guard && g.sneakers_t>0.0 { 0xff80ff48u32 } else { color }
+    let scarf = if guard { 0xffffb934u32 } else { 0xff0de6e7 }
+    let shadow = if home || guard { 0.54f32 } else { g.ground_y+0.54 }
+    floor_strip(mut s,x,shadow,z-1.6,6.4,z+1.65,0x92101338)
+    if board { deck(mut s,x,base+0.5,z,g.profile.selected_board) }
+    for i in 0..2 {
+        let d = i.to_f32()*2.0-1.0
+        let a = x+(if tuck { 2.25f32 } else { 1.06 })*d
+        let lift = std.num.max(0.0f32,d*stride)*1.08
+        let foot = if tuck { z-1.3 } else { z+d*stride*1.91 }
+        block(mut s,a,y+lift,foot-0.73,1.44,1.62,1.5,ink)
+        block(mut s,a,y+1.32,z+d*stride*0.9-0.79,1.56,1.9,1.6,0xff2e416c)
+        block(mut s,a,y+lift,foot-1.26,1.8,1.01,2.56,boots)
+        panel(mut s,a,y+lift,foot-1.26,1.8,0.29,0xffe4ffff)
+        panel(mut s,a,y+lift+0.52,foot-1.26,1.07,0.19,ink)
+    }
+    let mid = x+lean*0.62
+    block(mut s,mid,chest,z-1.18,3.8,3.12,2.57,color)
+    plate(mut s,mid,chest,z-1.29,4.12,3.1,0.49,color)
+    panel(mut s,mid,chest,z-1.3,3.5,0.42,ink)
+    plate(mut s,mid,chest+0.52,z-1.35,2.14,2.22,0.32,ink)
+    facet(mut s,v3(mid-0.64,chest+1.41,z-1.36),v3(mid+0.17,chest+2.47,z-1.36),v3(mid+0.15,chest+1.41,z-1.36),0xffffd63a)
+    facet(mut s,v3(mid+0.64,chest+1.76,z-1.36),v3(mid-0.17,chest+0.7,z-1.36),v3(mid-0.15,chest+1.76,z-1.36),0xffffd63a)
+    for i in 0..2 {
+        let d = i.to_f32()*2.0-1.0
+        let arm = mid+d*(if air || flying { 3.25f32 } else { 2.32 })
+        let swing = if tuck { z-1.92 } else { z-d*stride*1.41 }
+        block(mut s,arm,chest+1.0,swing-0.65,1.33,1.71,1.43,color)
+        block(mut s,arm,chest+0.32,swing-0.7,1.34,0.86,1.48,ink)
+        panel(mut s,arm,chest+1.19,swing-0.71,1.31,0.31,scarf)
+        if flying {
+            let a = mid+d*1.5
+            block(mut s,a,chest,z-2.4,1.72,3.94,1.83,0xffed344f)
+            panel(mut s,a,chest,z-2.45,1.72,0.81,0xffb9eafa)
+            facet(mut s,v3(a-0.83,chest,z-2.4),v3(a+0.83,chest,z-2.4),v3(a,chest-5.0-std.f32.sin(39.0*s.time),z-4.0),0xffff8727)
+            facet(mut s,v3(a-0.55,chest,z-2.4),v3(a+0.55,chest,z-2.4),v3(a,chest-3.2,z-3.0),0xfffff896)
+        }
+    }
+    let ribbon = z-if home { 0.8f32 } else { 5.7 }
+    quad(mut s,v3(mid,head,z),v3(mid,head+0.87,z),v3(mid-4.65,head+0.9+bob*2.0,ribbon),v3(mid-3.9,head-0.12+bob*2.0,ribbon),scarf)
+    block(mut s,mid,head-0.33,z-1.64,4.16,0.68,3.1,scarf)
+    if tuck {
+        // Torso bends forward. Keep the soles and pack on the near side of the pose.
+        helmet(mut s,x+lean,head,z+2.22,color,guard)
+        block(mut s,mid,chest+0.21,z-2.1,3.63,2.8,1.9,color)
+        panel(mut s,mid,chest+0.73,z-2.14,3.6,0.65,scarf)
+        floor_strip(mut s,mid,chest+3.04,z-1.96,2.22,z-0.12,ink)
+        for i in 0..2 {
+            let dx = i.to_f32()*2.0-1.0
+            let tip = z-3.1+0.62*dx*std.f32.sin(g.roll_t*19.0)
+            block(mut s,x+1.12*dx,y,tip,1.84,1.12,1.7,boots)
+            panel(mut s,x+1.12*dx,y,tip,1.81,0.36,0xffe4ffff)
+        }
+    } else {
+        helmet(mut s,x+lean,head,z,color,guard)
+    }
+    if !home && !guard && g.shield_t > 0.0 {
+        disc(mut s,x,y+5.0,z,7.6,1.0,0.0,0x2730cdff,0x4041ffff)
+        halo(mut s,x,y+5.0,z,7.6,0xace5ffff)
+    }
+}
+
+priv fn dog(mut s: Scene,g: Game) {
+    let x = g.chaser_x+5.6
+    let y = g.chaser_y+0.61+0.39*std.f32.abs(std.f32.cos(g.anim_phase))
+    let z = g.z-g.chaser_dist+1.5
+    for j in 0..2 {
+        let a = x-1.1+2.2*j.to_f32()
+        block(mut s,a,y,z,0.88,2.3,1.4,0xffc1753e)
+        block(mut s,a,y+3.1,z+2.4,1.13,2.3,1.1,0xff64334c)
+    }
+    block(mut s,x,y+1.2,z-0.8,3.2,2.4,4.4,0xffcc743d)
+    block(mut s,x,y+3.1,z+1.8,3.0,2.1,2.3,0xffde9850)
+    block(mut s,x,y+3.1,z+1.64,3.1,0.6,0.65,0xfffe4933)
+    block(mut s,x+0.54*std.f32.sin(g.anim_phase),y+2.8,z-1.31,0.76,1.85,0.9,0xffffdeb2)
+}
+
+priv fn cast_and_fx(mut s: Scene,g: Game) {
+    let home = s.home
+    if home {
+        express(mut s,20.0,42.0,18.0,77.0,1,false)
+        express(mut s,-20.0,26.0,18.0,72.0,0,false)
+        for j in 0..2 {
+            let a = j.to_f32()*2.0-1.0
+            for i in 0..3 {
+                let b = 2.0f32-i.to_f32()
+                let offset = s.cam.yaw_sin*(17.0+8.0*b)
+                coin(mut s,offset+a*(8.8+4.7*b),2.1+3.5*b+0.38*std.f32.sin(s.time*2.4+a+b),17.0+8.0*b)
+            }
+        }
+    }
+    s.limit = 3500
+    if !home && g.grounded && g.motor_state == .Running && g.board_t <= 0.0 {
+        for i in 0..5 {
+            let age = s.time*3.2+i.to_f32()*0.2
+            let t = age-std.f32.floor(age)
+            let x = g.x+2.0*std.f32.sin(4.0*i.to_f32())
+            let y = g.y+0.7+1.9*t
+            let z = g.z-2.0-t*9.0
+            let r = (1.0f32-t)*0.6
+            facet(mut s,v3(x-r,y,z),v3(x+r,y,z),v3(x,y+r*1.4,z),0x8addebff)
+        }
+    }
+    courier(mut s,g,false)
+    if home { return }
+    if g.motor_state == .Dead || (g.chaser_dist < 25.0 && (g.stumble_t>0.0 || g.elapsed_run_time<3.0)) {
+        courier(mut s,g,true)
+        dog(mut s,g)
+    }
+    if g.coin_pitch_timer > 0.28 {
+        let age = 0.6f32-g.coin_pitch_timer
+        for i in 0..6 {
+            let a = i.to_f32()*1.0472+g.coin_pitch_step.to_f32()
+            let r = 0.53f32-age*1.5
+            let x = g.x+(3.1+age*13.0)*std.f32.cos(a)
+            let y = g.y+5.0+12.0*age+3.5*std.f32.sin(a)
+            let z = g.z+2.0*std.f32.sin(a)-5.0*age
+            panel(mut s,x,y-r*1.5,z,r,3.0*r,0xffffda32)
+            panel(mut s,x,y-r*0.5,z,3.0*r,r,0xfffff9a1)
+        }
+    }
+    for p in g.particles {
+        if p.life <= 0.0 || p.z<s.cam.eye.z+3.0 { continue }
+        let r = p.size*std.num.clamp(p.life/std.num.max(p.max_life,0.001),0.0,1.0)
+        let a = v3(p.x-r,p.y,p.z)
+        let b = v3(p.x+r,p.y,p.z)
+        facet(mut s,a,b,v3(p.x,p.y+r*1.56,p.z+r),p.color)
+        facet(mut s,b,a,v3(p.x,p.y-r*1.56,p.z-r),lerp_argb(p.color,0xffffffff,0.44))
+    }
+    let h = s.h
+    if g.stumble_t>0.0 {
+        for i in 0..3 {
+            let a = s.time*8.0+i.to_f32()*2.094
+            let x = g.x+3.7*std.f32.sin(a)
+            let z = g.z+3.7*std.f32.cos(a)
+            disc(mut s,x,g.y+11.6,z,0.62,1.0,0.0,0xffffae29,0xffffe83b)
+        }
+        screen_band(mut s,0.0,h,0x2bff1333,0x09ff1122)
+    }
+    if g.flash_t > 0.0 { screen_band(mut s,0.0,h,0x48ffffff,0x66ffffff) }
+}
+
+
+test "rail renderer emits finite batches for every district without advancing simulation" {
+    let g = Game {}
+    for city in 0u32..6u32 {
+        g.profile.selected_city = city
+        apply_district_bend(mut g)
+        for screen in 0u32..3u32 {
+            g.screen = screen
+            g.viewport_w = if screen == SCREEN_HOME { 390.0 } else { 1440.0 }
+            g.viewport_h = 844.0
+            let before = sim_hash(g)
+            render_frame(mut g)
+            assert g.tris.len() > 600u64 && g.tris.len() <= 3500u64
+            assert before == sim_hash(g)
+            for tri in g.tris {
+                assert tri.flags == TRI_SHARP_ALL
+                assert std.f32.is_finite(tri.ax) && std.f32.is_finite(tri.ay)
+                assert std.f32.is_finite(tri.bx) && std.f32.is_finite(tri.by)
+                assert std.f32.is_finite(tri.cx) && std.f32.is_finite(tri.cy)
+            }
+        }
+    }
+}
+
+test "rail renderer draws every pickup and board in a busy frame" {
+    let g = Game { screen: SCREEN_PLAYING, motor_state: MotorState.Running, board_t: 9.0, shield_t: 3.0 }
+    let kinds = [PickupKind.Coin,PickupKind.Key,PickupKind.Magnet,PickupKind.DoubleScore,
+        PickupKind.Sneakers,PickupKind.Jetpack,PickupKind.PogoStick,PickupKind.MysteryPowerup,
+        PickupKind.Shield,PickupKind.MysteryBox,PickupKind.DailyLetter,PickupKind.TimeBonus]
+    for i in 0..kinds.len() {
+        let lane = (i%3).to_i32()-1
+        g.pickups.push(Pickup {
+            kind: kinds[i], lane: lane, x: lane_center_x(lane), y: 7.0
+            z: 60.0+i.to_f32()*22.0, collected: false
+        })
+    }
+    for i in 0u32..8u32 {
+        g.profile.selected_board = i
+        g.profile.selected_char = i
+        g.profile.word_streak = i
+        render_frame(mut g)
+        assert g.tris.len() > 600u64 && g.tris.len() < 3500u64
+    }
+}

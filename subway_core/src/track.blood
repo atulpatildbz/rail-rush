@@ -1,0 +1,843 @@
+namespace subway_core
+
+// Seeded track: original chunk layouts, coin patterns, pickup slots, lava routes and the
+// fairness validator. Chunks keep ENTRY u clear at the front and enough room at the back for a
+// full jump or a roof drop, so any two can follow each other.
+
+pub const CLASSIC_CHUNK_KINDS: u32 = 15u32
+pub const LAVA_CHUNK_BASE: u32 = 20u32
+pub const LAVA_CHUNK_KINDS: u32 = 3u32
+
+priv const CAR_1: f32 = 56.25f32
+priv const CAR_3: f32 = 168.75f32
+priv const CAR_5: f32 = 281.25f32
+// 28 u over 101.25 u stays below the 75 u/s climb cap up to 271 u/s.
+priv const RAMP_LENGTH: f32 = 101.25f32
+priv const LAVA_GAP: f32 = 50.0f32
+priv const ROOF_ITEM_Y: f32 = 34.0f32
+priv const HURDLE_REVEAL_DISTANCE: f32 = 280.0f32
+priv const LAVA_CONTACT_LIMIT: f32 = 0.1f32
+
+// ---------------------------------------------------------------------------
+// Placement helpers
+// ---------------------------------------------------------------------------
+
+priv fn place(mut g: Game, kind: ObstacleKind, lane: i32, z: f32, width: f32, height: f32, length: f32) {
+    let id = g.next_obstacle_id
+    g.next_obstacle_id = id + 1u32
+    g.obstacles.push(Obstacle {
+        id: id, kind: kind, lane: lane, x: lane_center_x(lane), y: 0.0f32, z: z
+        width: width, height: height, length: length
+        authored_z: z, speed_factor: 0.0f32, color_variant: id % 4u32
+        active: true, hit_this_lane_change: false, cleared_by_player: false, revealed: true
+    })
+}
+
+priv fn put_train(mut g: Game, lane: i32, z: f32, length: f32) {
+    place(mut g, ObstacleKind.StaticTrain, lane, z, 16.0f32, ROOF_HEIGHT, length)
+}
+
+priv fn put_express(mut g: Game, lane: i32, z: f32, length: f32, factor: f32) {
+    place(mut g, ObstacleKind.MovingTrain, lane, z, 16.0f32, ROOF_HEIGHT, length)
+    let i = g.obstacles.len() - 1u64
+    g.obstacles[i].speed_factor = factor
+    g.obstacles[i].z = z + factor * (z - g.z)
+}
+
+priv fn put_ramp(mut g: Game, lane: i32, z: f32) {
+    place(mut g, ObstacleKind.Ramp, lane, z, 16.0f32, ROOF_HEIGHT, RAMP_LENGTH)
+}
+
+priv fn shape_barrier(mut o: Obstacle, kind: ObstacleKind) {
+    o.kind = kind
+    if kind == ObstacleKind.LowBarrier {
+        o.y = 0.0f32
+        o.height = LOW_BARRIER_HEIGHT
+    } else if kind == ObstacleKind.HighBarrier {
+        o.y = HIGH_BARRIER_BOTTOM
+        o.height = HIGH_BARRIER_TOP - HIGH_BARRIER_BOTTOM
+    } else {
+        o.y = 0.0f32
+        o.height = FULL_BARRIER_HEIGHT
+    }
+}
+
+// In Mystery Hurdles the real barrier is stored in color_variant until it is revealed.
+priv fn put_barrier(mut g: Game, kind: ObstacleKind, lane: i32, z: f32) {
+    place(mut g, kind, lane, z, 16.0f32, 0.0f32, 3.0f32)
+    let i = g.obstacles.len() - 1u64
+    let o = g.obstacles[i]
+    shape_barrier(mut o, kind)
+    if g.profile.selected_mode == MODE_MYSTERY_HURDLES {
+        o.color_variant = if kind == ObstacleKind.LowBarrier { 0u32 } else if kind == ObstacleKind.HighBarrier { 1u32 } else { 2u32 }
+        o.kind = ObstacleKind.MysteryHurdle
+        o.revealed = false
+    }
+    g.obstacles[i] = o
+}
+
+priv fn put_low(mut g: Game, lane: i32, z: f32) { put_barrier(mut g, ObstacleKind.LowBarrier, lane, z) }
+priv fn put_high(mut g: Game, lane: i32, z: f32) { put_barrier(mut g, ObstacleKind.HighBarrier, lane, z) }
+priv fn put_full(mut g: Game, lane: i32, z: f32) { put_barrier(mut g, ObstacleKind.FullBarrier, lane, z) }
+
+priv fn put_bush(mut g: Game, lane: i32, z: f32) {
+    place(mut g, ObstacleKind.Bush, lane, z, 12.0f32, BUSH_HEIGHT, 6.0f32)
+}
+
+priv fn put_pillar(mut g: Game, lane: i32, z: f32) {
+    place(mut g, ObstacleKind.Pillar, lane, z, 8.0f32, PILLAR_HEIGHT, 6.0f32)
+}
+
+priv fn put_coin(mut g: Game, x: f32, y: f32, z: f32) {
+    g.coins.push(Coin { x: x, y: y, z: z, collected: false, sky: false })
+}
+
+priv fn coin_line(mut g: Game, lane: i32, z: f32, count: u32, y: f32) {
+    for i in 0u32..count {
+        put_coin(mut g, lane_center_x(lane), y, z + i.to_f32() * 15.0f32)
+    }
+}
+
+priv fn coin_switch(mut g: Game, from: i32, to: i32, z: f32) {
+    let a = lane_center_x(from)
+    let b = lane_center_x(to)
+    for i in 0u32..6u32 {
+        let t = i.to_f32() / 5.0f32
+        put_coin(mut g, a + (b - a) * t * t * (3.0f32 - 2.0f32 * t), 6.0f32, z + i.to_f32() * 10.0f32)
+    }
+}
+
+pub fn speed_scaled_coin_count(base: f32, modifier: f32) -> u32 {
+    std.f32.floor((base - 0.5f32) * modifier).to_u32() + 1u32
+}
+
+// Coins follow the real jump equation at the current speed, peaking at `peak_z`.
+priv fn coin_arc(mut g: Game, lane: i32, peak_z: f32, floor: f32) {
+    let count = speed_scaled_coin_count(7.0f32, speed_modifier(g))
+    for i in 0u32..count {
+        let t = -0.4f32 + 0.8f32 * i.to_f32() / (count - 1u32).to_f32()
+        let y = floor + 6.0f32 + JUMP_HEIGHT + 0.5f32 * GRAVITY * t * t
+        put_coin(mut g, lane_center_x(lane), y, peak_z + t * g.base_speed_target)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pickup slots
+// ---------------------------------------------------------------------------
+
+priv fn rarity_t(distance: f32) -> f32 {
+    std.num.clamp(distance / 4000.0f32, 0.0f32, 1.0f32)
+}
+
+pub fn decreased_rarity_spacing(base: f32, distance: f32) -> f32 {
+    base / (1.0f32 + rarity_t(distance))
+}
+
+pub fn increased_rarity_spacing(base: f32, distance: f32) -> f32 {
+    base * (1.0f32 + 2.0f32 * rarity_t(distance))
+}
+
+// Spacing between slots is fixed, so a rarity rule acts on an entry through its weight:
+// halving an entry's ideal spacing doubles its weight.
+priv fn roll_pickup(mut g: Game, distance: f32) -> PickupKind {
+    let common = 1.0f32 / decreased_rarity_spacing(1.0f32, distance)
+    let rare = 1.0f32 / increased_rarity_spacing(1.0f32, distance)
+    let kinds = [
+        PickupKind.Magnet, PickupKind.Sneakers, PickupKind.DoubleScore, PickupKind.Jetpack, PickupKind.PogoStick
+        PickupKind.MysteryPowerup, PickupKind.Shield, PickupKind.MysteryBox, PickupKind.Key
+    ]
+    let weights = [
+        25.0f32 * common, 25.0f32 * common, 20.0f32 * common, 12.0f32 * common, 6.0f32 * common
+        6.0f32 * common, 6.0f32 * common, 10.0f32 * rare, 2.0f32 * rare
+    ]
+    let total = 0.0f32
+    for i in 0u64..9u64 { total += weights[i] }
+    let left = rng_f32(mut g.rng_state) * total
+    for i in 0u64..9u64 {
+        if left < weights[i] { return kinds[i] }
+        left -= weights[i]
+    }
+    PickupKind.Magnet
+}
+
+priv fn pickup_slot(mut g: Game, lane: i32, z: f32, y: f32) {
+    let kind = PickupKind.Magnet
+    if g.profile.selected_mode == MODE_TIME_ATTACK && rng_f32(mut g.rng_state) < 0.35f32 {
+        kind = PickupKind.TimeBonus
+    } else if rng_f32(mut g.rng_state) < 0.16f32 {
+        kind = PickupKind.DailyLetter
+    } else {
+        if z - g.last_pickup_z < PICKUP_MIN_SPACING { return }
+        g.last_pickup_z = z
+        let distance = g.total_distance.to_f32() + (z - g.z)
+        kind = roll_pickup(mut g, distance)
+    }
+    g.pickups.push(Pickup { kind: kind, lane: lane, x: lane_center_x(lane), y: y, z: z, collected: false })
+}
+
+// ---------------------------------------------------------------------------
+// Chunk layouts. `m` mirrors the outer lanes. Each returns its length.
+// ---------------------------------------------------------------------------
+
+priv fn build_classic_chunk(mut g: Game, kind: u32, m: i32, z: f32) -> f32 {
+    if kind == 0u32 {
+        // Gentle opener: one jump, one roll, open centre.
+        coin_line(mut g, 0i32, z + 40.0f32, 8u32, 6.0f32)
+        put_low(mut g, m, z + 125.0f32)
+        coin_arc(mut g, m, z + 126.0f32, 0.0f32)
+        put_high(mut g, -m, z + 155.0f32)
+        put_bush(mut g, 0i32, z + 230.0f32)
+        pickup_slot(mut g, -m, z + 300.0f32, 7.0f32)
+        return 390.0f32
+    }
+    if kind == 1u32 {
+        // Two parked trains and a coin corridor.
+        put_train(mut g, -1i32, z + 115.0f32, CAR_3)
+        put_train(mut g, 1i32, z + 115.0f32, CAR_3)
+        coin_line(mut g, 0i32, z + 120.0f32, 10u32, 6.0f32)
+        pickup_slot(mut g, 0i32, z + 330.0f32, 7.0f32)
+        return 420.0f32
+    }
+    if kind == 2u32 {
+        // Ramp to a long roof, obstacles below.
+        put_ramp(mut g, m, z + 100.0f32)
+        put_train(mut g, m, z + 100.0f32 + RAMP_LENGTH, CAR_5)
+        coin_line(mut g, m, z + 215.0f32, 10u32, ROOF_ITEM_Y)
+        pickup_slot(mut g, m, z + 440.0f32, ROOF_ITEM_Y)
+        put_full(mut g, -m, z + 230.0f32)
+        put_low(mut g, 0i32, z + 310.0f32)
+        put_pillar(mut g, -m, z + 430.0f32)
+        return 690.0f32
+    }
+    if kind == 3u32 {
+        // One oncoming express through the centre.
+        put_express(mut g, 0i32, z + 165.0f32, CAR_3, 1.0f32)
+        coin_switch(mut g, 0i32, m, z + 50.0f32)
+        coin_line(mut g, m, z + 120.0f32, 8u32, 6.0f32)
+        put_high(mut g, -m, z + 220.0f32)
+        pickup_slot(mut g, 0i32, z + 330.0f32, 7.0f32)
+        return 420.0f32
+    }
+    if kind == 4u32 {
+        // Two full-width barrier rows: read the shapes.
+        put_low(mut g, -m, z + 120.0f32)
+        put_high(mut g, 0i32, z + 120.0f32)
+        put_low(mut g, m, z + 120.0f32)
+        coin_arc(mut g, -m, z + 121.0f32, 0.0f32)
+        put_high(mut g, -m, z + 300.0f32)
+        put_full(mut g, 0i32, z + 300.0f32)
+        put_low(mut g, m, z + 300.0f32)
+        pickup_slot(mut g, 0i32, z + 420.0f32, 7.0f32)
+        return 530.0f32
+    }
+    if kind == 5u32 {
+        // Signal posts leave one lane open, then the opposite one.
+        put_pillar(mut g, 0i32, z + 120.0f32)
+        put_pillar(mut g, m, z + 120.0f32)
+        put_pillar(mut g, 0i32, z + 290.0f32)
+        put_pillar(mut g, -m, z + 290.0f32)
+        coin_switch(mut g, -m, 0i32, z + 135.0f32)
+        coin_switch(mut g, 0i32, m, z + 195.0f32)
+        pickup_slot(mut g, m, z + 370.0f32, 7.0f32)
+        return 460.0f32
+    }
+    if kind == 6u32 {
+        // Expresses on both outer tracks at different closing speeds.
+        put_express(mut g, m, z + 170.0f32, CAR_3, 1.0f32)
+        put_express(mut g, -m, z + 210.0f32, CAR_3, 0.5f32)
+        put_low(mut g, 0i32, z + 250.0f32)
+        coin_line(mut g, 0i32, z + 90.0f32, 5u32, 6.0f32)
+        coin_arc(mut g, 0i32, z + 251.0f32, 0.0f32)
+        pickup_slot(mut g, 0i32, z + 430.0f32, 7.0f32)
+        return 530.0f32
+    }
+    if kind == 7u32 {
+        // Overlapping sidings: slip across once the first train ends.
+        put_train(mut g, -m, z + 110.0f32, CAR_3)
+        put_train(mut g, m, z + 230.0f32, CAR_3)
+        put_full(mut g, 0i32, z + 360.0f32)
+        coin_line(mut g, 0i32, z + 120.0f32, 10u32, 6.0f32)
+        coin_switch(mut g, 0i32, -m, z + 288.0f32)
+        coin_line(mut g, -m, z + 353.0f32, 5u32, 6.0f32)
+        pickup_slot(mut g, -m, z + 480.0f32, 7.0f32)
+        return 580.0f32
+    }
+    if kind == 8u32 {
+        // Late game: two fast expresses back to back.
+        put_express(mut g, m, z + 170.0f32, CAR_3, 2.0f32)
+        put_express(mut g, 0i32, z + 330.0f32, CAR_3, 1.5f32)
+        put_low(mut g, -m, z + 240.0f32)
+        coin_arc(mut g, -m, z + 241.0f32, 0.0f32)
+        coin_line(mut g, -m, z + 380.0f32, 6u32, 6.0f32)
+        pickup_slot(mut g, 0i32, z + 510.0f32, 7.0f32)
+        return 600.0f32
+    }
+    if kind == 9u32 {
+        // Hedge row, then mixed barriers.
+        put_bush(mut g, -1i32, z + 120.0f32)
+        put_bush(mut g, 0i32, z + 120.0f32)
+        put_bush(mut g, 1i32, z + 120.0f32)
+        coin_arc(mut g, 0i32, z + 123.0f32, 0.0f32)
+        put_high(mut g, m, z + 300.0f32)
+        put_low(mut g, 0i32, z + 310.0f32)
+        put_pillar(mut g, -m, z + 300.0f32)
+        pickup_slot(mut g, m, z + 400.0f32, 7.0f32)
+        return 500.0f32
+    }
+    if kind == 10u32 {
+        // Centre ramp and a roof-to-roof jump.
+        let roof = z + 100.0f32 + RAMP_LENGTH
+        put_ramp(mut g, 0i32, z + 100.0f32)
+        put_train(mut g, 0i32, roof, CAR_3)
+        put_train(mut g, 0i32, roof + CAR_3 + LAVA_GAP, CAR_3)
+        coin_line(mut g, 0i32, roof + 15.0f32, 5u32, ROOF_ITEM_Y)
+        coin_arc(mut g, 0i32, roof + CAR_3 + 25.0f32, ROOF_HEIGHT)
+        pickup_slot(mut g, 0i32, roof + 350.0f32, ROOF_ITEM_Y)
+        put_low(mut g, m, z + 260.0f32)
+        put_high(mut g, -m, z + 300.0f32)
+        put_low(mut g, m, z + 450.0f32)
+        return 800.0f32
+    }
+    if kind == 11u32 {
+        // Gantry across every lane: everybody rolls.
+        put_high(mut g, -1i32, z + 120.0f32)
+        put_high(mut g, 0i32, z + 120.0f32)
+        put_high(mut g, 1i32, z + 120.0f32)
+        coin_line(mut g, 0i32, z + 80.0f32, 7u32, 4.0f32)
+        put_train(mut g, -m, z + 270.0f32, CAR_1)
+        put_pillar(mut g, m, z + 290.0f32)
+        pickup_slot(mut g, 0i32, z + 380.0f32, 7.0f32)
+        return 470.0f32
+    }
+    if kind == 12u32 {
+        // Breather with a winding coin path.
+        coin_line(mut g, m, z + 30.0f32, 5u32, 6.0f32)
+        coin_switch(mut g, m, 0i32, z + 105.0f32)
+        coin_switch(mut g, 0i32, -m, z + 165.0f32)
+        pickup_slot(mut g, -m, z + 250.0f32, 7.0f32)
+        return 310.0f32
+    }
+    if kind == 13u32 {
+        // Canyon: long trains either side, one climbable.
+        put_ramp(mut g, m, z + 100.0f32)
+        put_train(mut g, m, z + 100.0f32 + RAMP_LENGTH, CAR_5)
+        put_train(mut g, -m, z + 130.0f32, CAR_5)
+        put_low(mut g, 0i32, z + 250.0f32)
+        put_high(mut g, 0i32, z + 410.0f32)
+        coin_arc(mut g, 0i32, z + 251.0f32, 0.0f32)
+        coin_line(mut g, m, z + 220.0f32, 9u32, ROOF_ITEM_Y)
+        pickup_slot(mut g, m, z + 420.0f32, ROOF_ITEM_Y)
+        return 710.0f32
+    }
+    // Underpass: side walls, a centre post and a late hop.
+    for side in 0u32..2u32 {
+        let dir = if side == 0u32 { -1.0f32 } else { 1.0f32 }
+        place(mut g, ObstacleKind.TunnelWall, dir.to_i32() * 2i32, z + 60.0f32, 6.0f32, 40.0f32, 300.0f32)
+    }
+    put_pillar(mut g, 0i32, z + 150.0f32)
+    put_low(mut g, m, z + 300.0f32)
+    coin_line(mut g, -m, z + 110.0f32, 8u32, 6.0f32)
+    coin_arc(mut g, m, z + 301.0f32, 0.0f32)
+    pickup_slot(mut g, 0i32, z + 390.0f32, 7.0f32)
+    480.0f32
+}
+
+// Lava chunks: a jump gap, a three-wide platform, another gap, then a narrower stretch. Every
+// length grows with speed so a full jump always has a roof to come down on.
+priv fn build_lava_chunk(mut g: Game, kind: u32, m: i32, z: f32) -> f32 {
+    let car = CAR_3 * std.num.clamp(speed_modifier(g), 1.0f32, 2.0f32)
+    let platform = z + LAVA_GAP
+    for lane in 0u32..3u32 {
+        put_train(mut g, lane.to_i32() - 1i32, platform, car)
+    }
+    coin_line(mut g, 0i32, platform + 30.0f32, 6u32, ROOF_ITEM_Y)
+    let next = platform + car + LAVA_GAP
+    if kind == LAVA_CHUNK_BASE {
+        // Side step: two overlapping roofs.
+        put_train(mut g, -m, next, car)
+        put_train(mut g, 0i32, next + car * 0.4f32, car)
+        coin_line(mut g, 0i32, next + car * 0.5f32, 5u32, ROOF_ITEM_Y)
+        pickup_slot(mut g, 0i32, next + car * 1.2f32, ROOF_ITEM_Y)
+        return next + car * 1.4f32 - z
+    }
+    if kind == LAVA_CHUNK_BASE + 1u32 {
+        // Single file, with a bounce pad to carry the brave ahead.
+        put_train(mut g, m, next, car)
+        put_train(mut g, m, next + car + LAVA_GAP, car)
+        put_train(mut g, 0i32, next, car * 0.8f32)
+        coin_arc(mut g, m, next + car + 25.0f32, ROOF_HEIGHT)
+        if rng_f32(mut g.rng_state) < 0.4f32 {
+            g.pickups.push(Pickup { kind: PickupKind.PogoStick, lane: 0i32, x: 0.0f32, y: ROOF_ITEM_Y, z: next + car * 0.6f32, collected: false })
+        }
+        pickup_slot(mut g, m, next + car * 1.7f32 + LAVA_GAP, ROOF_ITEM_Y)
+        return next + 2.0f32 * car + LAVA_GAP - z
+    }
+    // Rescue ramps for boarded runners who dropped to the floor.
+    put_train(mut g, 0i32, next, car + RAMP_LENGTH)
+    put_ramp(mut g, m, next)
+    put_train(mut g, m, next + RAMP_LENGTH, car)
+    put_ramp(mut g, -m, next)
+    put_train(mut g, -m, next + RAMP_LENGTH, car)
+    coin_line(mut g, m, next + RAMP_LENGTH + 15.0f32, 6u32, ROOF_ITEM_Y)
+    pickup_slot(mut g, -m, next + RAMP_LENGTH + 60.0f32, ROOF_ITEM_Y)
+    next + RAMP_LENGTH + car - z
+}
+
+pub fn build_chunk(mut g: Game, kind: u32, mirrored: bool, z: f32) -> f32 {
+    let m = if mirrored { -1i32 } else { 1i32 }
+    if kind >= LAVA_CHUNK_BASE { build_lava_chunk(mut g, kind, m, z) } else { build_classic_chunk(mut g, kind, m, z) }
+}
+
+// ---------------------------------------------------------------------------
+// Scheduler
+// ---------------------------------------------------------------------------
+
+// Weight of a classic chunk at a distance; zero until it unlocks.
+priv fn chunk_weight(kind: u32, distance: f32) -> u32 {
+    let unlock = [0.0f32, 0.0f32, 0.0f32, 300.0f32, 900.0f32, 700.0f32, 1600.0f32, 1100.0f32, 6000.0f32, 400.0f32, 1300.0f32, 500.0f32, 0.0f32, 2200.0f32, 1000.0f32]
+    let weight = [10u32, 10u32, 12u32, 12u32, 10u32, 10u32, 10u32, 10u32, 8u32, 9u32, 10u32, 9u32, 5u32, 9u32, 6u32]
+    if distance < unlock[kind.to_u64()] { return 0u32 }
+    // The two easiest chunks thin out as the run goes on.
+    if (kind == 0u32 || kind == 12u32) && distance > 5000.0f32 { return 3u32 }
+    weight[kind.to_u64()]
+}
+
+priv fn pick_chunk(mut g: Game, distance: f32) -> u32 {
+    if g.profile.selected_mode == MODE_FLOOR_IS_LAVA {
+        return LAVA_CHUNK_BASE + rng_u32(mut g.rng_state, LAVA_CHUNK_KINDS)
+    }
+    let total = 0u32
+    for k in 0u32..CLASSIC_CHUNK_KINDS {
+        if k != g.last_chunk_kind { total += chunk_weight(k, distance) }
+    }
+    let left = rng_u32(mut g.rng_state, total)
+    for k in 0u32..CLASSIC_CHUNK_KINDS {
+        if k == g.last_chunk_kind { continue }
+        let w = chunk_weight(k, distance)
+        if left < w { return k }
+        left -= w
+    }
+    0u32
+}
+
+pub fn place_next_chunk(mut g: Game) {
+    let z = g.next_chunk_z
+    let first = g.last_chunk_kind == 99u32
+    if first && g.profile.selected_mode == MODE_FLOOR_IS_LAVA {
+        for lane in 0u32..3u32 {
+            put_ramp(mut g, lane.to_i32() - 1i32, z)
+            put_train(mut g, lane.to_i32() - 1i32, z + RAMP_LENGTH, CAR_3)
+        }
+        g.last_chunk_kind = LAVA_CHUNK_BASE
+        g.next_chunk_z = z + RAMP_LENGTH + CAR_3
+        return
+    }
+    let distance = g.total_distance.to_f32() + (z - g.z)
+    let kind = if first { 0u32 } else { pick_chunk(mut g, distance) }
+    let mirrored = rng_u32(mut g.rng_state, 2u32) == 1u32
+    let length = build_chunk(mut g, kind, mirrored, z)
+    g.last_chunk_kind = kind
+    g.next_chunk_z = z + length
+}
+
+pub fn fill_track(mut g: Game) {
+    while g.next_chunk_z < g.z + TRACK_PLACE_AHEAD { place_next_chunk(mut g) }
+}
+
+// ---------------------------------------------------------------------------
+// Clearing
+// ---------------------------------------------------------------------------
+
+priv fn clear_range(mut g: Game, from: f32, to: f32) {
+    g.obstacles.retain { o => o.kind == ObstacleKind.TunnelWall || o.z + o.length < from || o.z > to }
+}
+
+// Lava has no safe floor, so clearing it also lays three ramps up to the next full platform and
+// keeps the runner cool until they reach it.
+priv fn lava_rescue(mut g: Game) {
+    let earliest = g.z + RAMP_LENGTH + 30.0f32
+    let platform = 0.0f32
+    while platform == 0.0f32 {
+        for i in 0..g.obstacles.len() {
+            let a = g.obstacles[i]
+            if a.kind != ObstacleKind.StaticTrain || a.z < earliest { continue }
+            if platform > 0.0f32 && a.z >= platform { continue }
+            let same = 0u32
+            for j in 0..g.obstacles.len() {
+                let b = g.obstacles[j]
+                if b.kind == ObstacleKind.StaticTrain && b.z == a.z { same += 1u32 }
+            }
+            if same == 3u32 { platform = a.z }
+        }
+        if platform == 0.0f32 { place_next_chunk(mut g) }
+    }
+    clear_range(mut g, g.z - 40.0f32, platform - 1.0f32)
+    let ramp = platform - RAMP_LENGTH
+    for lane in 0u32..3u32 { put_ramp(mut g, lane.to_i32() - 1i32, ramp) }
+    g.revive_grace_t = std.num.max(REVIVE_GRACE_DURATION, (ramp - g.z) / g.base_speed_target + 0.5f32)
+    g.stumble_state = StumbleState.Reviving
+}
+
+pub fn clear_landing_zone(mut g: Game, distance: f32) {
+    if g.profile.selected_mode == MODE_FLOOR_IS_LAVA {
+        lava_rescue(mut g)
+    } else {
+        clear_range(mut g, g.z - 20.0f32, g.z + distance)
+    }
+}
+
+pub fn clear_ahead(mut g: Game) {
+    clear_landing_zone(mut g, REVIVE_CLEAR_BASE_DIST * speed_modifier(g))
+}
+
+// ---------------------------------------------------------------------------
+// Per-tick track work
+// ---------------------------------------------------------------------------
+
+priv fn step_coins(mut g: Game, dt: f32) {
+    let sneaker_pull = g.sneakers_t > 0.0f32 && !g.grounded && !is_flying(g)
+    let mid = g.y + body_height(g) * 0.5f32
+    let reach_z = 5.0f32 + g.speed * dt
+    for i in 0..g.coins.len() {
+        let c = g.coins[i]
+        if c.collected || c.z < g.z - 12.0f32 || c.z > g.z + MAGNET_RADIUS { continue }
+        let dx = g.x - c.x
+        let dy = mid - c.y
+        let dz = g.z - c.z
+        if std.f32.abs(dx) < 9.0f32 && std.f32.abs(dz) <= reach_z && c.y >= g.y - 3.0f32 && c.y <= g.y + body_height(g) + 4.0f32 {
+            g.coins[i].collected = true
+            collect_coin(mut g)
+            continue
+        }
+        let dist = std.f32.sqrt(dx * dx + dy * dy + dz * dz)
+        let pull = if g.magnet_t > 0.0f32 && dist <= MAGNET_RADIUS {
+            MAGNET_PULL_SPEED
+        } else if sneaker_pull && dist <= SNEAKER_PULL_RADIUS {
+            SNEAKER_PULL_SPEED
+        } else {
+            0.0f32
+        }
+        if pull <= 0.0f32 { continue }
+        // The pull is relative to the runner, so a caught coin is carried along with them.
+        let step = std.num.min(1.0f32, pull * dt / std.num.max(0.001f32, dist))
+        g.coins[i].x = c.x + dx * step
+        g.coins[i].y = c.y + dy * step
+        g.coins[i].z = c.z + dz * step + g.speed * dt
+    }
+}
+
+priv fn step_pickups(mut g: Game, dt: f32) {
+    let reach_z = 7.0f32 + g.speed * dt
+    for i in 0..g.pickups.len() {
+        let p = g.pickups[i]
+        if p.collected || std.f32.abs(p.z - g.z) > reach_z || std.f32.abs(p.x - g.x) >= 10.0f32 { continue }
+        if p.y < g.y - 4.0f32 || p.y > g.y + body_height(g) + 6.0f32 { continue }
+        g.pickups[i].collected = true
+        collect_pickup(mut g, p.kind)
+    }
+}
+
+priv fn reveal_hurdles(mut g: Game) {
+    for i in 0..g.obstacles.len() {
+        let o = g.obstacles[i]
+        if o.revealed || o.z - g.z >= HURDLE_REVEAL_DISTANCE { continue }
+        let kind = if o.color_variant == 0u32 { ObstacleKind.LowBarrier } else if o.color_variant == 1u32 { ObstacleKind.HighBarrier } else { ObstacleKind.FullBarrier }
+        shape_barrier(mut o, kind)
+        o.revealed = true
+        g.obstacles[i] = o
+    }
+}
+
+// While grounded, glide_t is idle, so in lava mode it measures time spent on the floor.
+priv fn step_lava(mut g: Game, dt: f32) {
+    if g.profile.selected_mode != MODE_FLOOR_IS_LAVA || !g.grounded { return }
+    let safe = g.y > 0.1f32 || is_flying(g) || g.board_t > 0.0f32 || g.revive_grace_t > 0.0f32
+    if safe || g.total_distance < ROUTE_START_Z.to_f64() {
+        g.glide_t = 0.0f32
+        return
+    }
+    g.glide_t += dt
+    if g.glide_t <= LAVA_CONTACT_LIMIT { return }
+    g.glide_t = 0.0f32
+    take_fatal_hit(mut g)
+}
+
+pub fn shift_world_origin(mut g: Game, by: f32) {
+    g.z -= by
+    g.lane_start_z -= by
+    g.jetpack_start_z -= by
+    g.jetpack_end_z -= by
+    g.pogo_start_z -= by
+    g.next_chunk_z -= by
+    g.last_pickup_z -= by
+    g.cam_z -= by
+    for i in 0..g.obstacles.len() {
+        g.obstacles[i].z -= by
+        g.obstacles[i].authored_z -= by
+    }
+    for i in 0..g.coins.len() { g.coins[i].z -= by }
+    for i in 0..g.pickups.len() { g.pickups[i].z -= by }
+    for i in 0..g.particles.len() { g.particles[i].z -= by }
+}
+
+pub fn step_track(mut g: Game, dt: f32) {
+    if g.z >= WORLD_ORIGIN_RESET_Z { shift_world_origin(mut g, WORLD_ORIGIN_RESET_Z) }
+    fill_track(mut g)
+    if g.profile.selected_mode == MODE_MYSTERY_HURDLES { reveal_hurdles(mut g) }
+    step_coins(mut g, dt)
+    step_pickups(mut g, dt)
+    if g.sim_ticks % 30u64 == 0u64 {
+        let behind = g.z - TRACK_CLEANUP_BEHIND
+        g.obstacles.retain { o => o.z + o.length > behind }
+        g.coins.retain { c => !c.collected && c.z > behind }
+        g.pickups.retain { p => !p.collected && p.z > behind }
+    }
+    step_lava(mut g, dt)
+}
+
+// ---------------------------------------------------------------------------
+// Fairness validator
+// ---------------------------------------------------------------------------
+
+// The route is cut into 5 u cells. For each lane a cell is open, solid, an action (something
+// that must be jumped) or a duck (must be rolled); roofs are tracked separately. A search then moves a runner
+// through run, lane change (45 u with both lanes clear), jump, roll, ramp, roof and drop.
+priv const CELL: f32 = 5.0f32
+priv const SWITCH_CELLS: u64 = 9u64
+
+priv const FLOOR_SOLID: u8 = 1u8
+priv const FLOOR_ACTION: u8 = 2u8
+priv const ROOF_CELL: u8 = 4u8
+priv const RAMP_FOOT: u8 = 8u8
+priv const FLOOR_DUCK: u8 = 16u8
+
+priv fn cell_of(z: f32) -> u64 { std.f32.floor(std.num.max(0.0f32, z) / CELL).to_u64() }
+
+priv fn mark_cells(mut grid: Vec<u8>, lane: u64, n: u64, from: f32, to: f32, bit: u8) {
+    let last = std.num.min(cell_of(to), n - 1u64)
+    for k in cell_of(from)..=last {
+        grid[lane * n + k] = grid[lane * n + k] | bit
+    }
+}
+
+priv fn cells_have(grid: Vec<u8>, lane: u64, n: u64, from: u64, to: u64, bits: u8) -> bool {
+    for k in from..=std.num.min(to, n - 1u64) {
+        if (grid[lane * n + k] & bits) != 0u8 { return true }
+    }
+    false
+}
+
+priv fn paint_route(g: Game, mut grid: Vec<u8>, n: u64) {
+    for i in 0..g.obstacles.len() {
+        let o = g.obstacles[i]
+        if o.lane < -1i32 || o.lane > 1i32 { continue }
+        let lane = (o.lane + 1i32).to_u64()
+        let from = o.authored_z - COLLIDER_HALF_DEPTH
+        let kind = if o.kind == ObstacleKind.MysteryHurdle {
+            if o.color_variant == 0u32 { ObstacleKind.LowBarrier } else if o.color_variant == 1u32 { ObstacleKind.HighBarrier } else { ObstacleKind.FullBarrier }
+        } else {
+            o.kind
+        }
+        if kind == ObstacleKind.MovingTrain {
+            // The train closes while the runner passes, so it is alongside for less track.
+            let span = o.length / (1.0f32 + o.speed_factor)
+            mark_cells(mut grid, lane, n, from, o.authored_z + span + COLLIDER_HALF_DEPTH, FLOOR_SOLID)
+        } else if kind == ObstacleKind.HighBarrier {
+            mark_cells(mut grid, lane, n, o.authored_z, o.authored_z, FLOOR_DUCK)
+        } else if kind == ObstacleKind.LowBarrier || kind == ObstacleKind.Bush {
+            mark_cells(mut grid, lane, n, o.authored_z, o.authored_z, FLOOR_ACTION)
+        } else {
+            mark_cells(mut grid, lane, n, from, o.authored_z + o.length + COLLIDER_HALF_DEPTH, FLOOR_SOLID)
+            if kind == ObstacleKind.StaticTrain {
+                mark_cells(mut grid, lane, n, from, o.authored_z + o.length - CELL, ROOF_CELL)
+            }
+            if kind == ObstacleKind.Ramp {
+                mark_cells(mut grid, lane, n, from, from, RAMP_FOOT)
+            }
+        }
+    }
+}
+
+@derive(Copy)
+priv struct RouteReach {
+    cells: u64
+    landing: u64
+    drop: u64
+    climb: u64
+    gap: u64
+    lava: bool
+}
+
+// Up to four cells a runner can get to next. NOWHERE fills unused slots.
+@derive(Copy)
+priv struct RouteMoves {
+    ahead: u64
+    fall: u64
+    left: u64
+    right: u64
+}
+
+priv const NOWHERE: u64 = 0xFFFF_FFFFu64
+// Two lane changes take 90 u, so a runner may be out of options for a little longer than that
+// before a crash. Anything past this is a trap.
+priv const MAX_DOOMED_CELLS: u32 = 24u32
+
+priv fn roof_spans(grid: Vec<u8>, lane: u64, n: u64, from: u64, to: u64) -> bool {
+    for k in from..=to {
+        if (grid[lane * n + k] & ROOF_CELL) == 0u8 { return false }
+    }
+    true
+}
+
+priv fn switch_target(grid: Vec<u8>, r: RouteReach, roof: bool, lane: u64, other: u64, k: u64) -> u64 {
+    let n = r.cells
+    let end = k + SWITCH_CELLS
+    if end >= n { return NOWHERE }
+    if roof {
+        if roof_spans(grid, lane, n, k, end) && roof_spans(grid, other, n, k, end) { return 3u64 * n + other * n + end }
+        return NOWHERE
+    }
+    let blocked = FLOOR_SOLID | FLOOR_ACTION | FLOOR_DUCK
+    if cells_have(grid, lane, n, k, end, blocked) || cells_have(grid, other, n, k, end, blocked) { return NOWHERE }
+    other * n + end
+}
+
+// States are numbered floor first, then roof: (roof ? 3n : 0) + lane * n + cell.
+priv fn moves_from(grid: Vec<u8>, r: RouteReach, roof: bool, lane: u64, k: u64) -> RouteMoves {
+    let n = r.cells
+    let at = lane * n + k
+    let top = 3u64 * n
+    let blocked = FLOOR_SOLID | FLOOR_ACTION | FLOOR_DUCK
+    let m = RouteMoves { ahead: NOWHERE, fall: NOWHERE, left: NOWHERE, right: NOWHERE }
+    let next = grid[at + 1u64]
+    if roof {
+        if (next & ROOF_CELL) != 0u8 {
+            m.ahead = top + at + 1u64
+        } else {
+            for j in 2u64..=r.gap {
+                if k + j < n && (grid[at + j] & ROOF_CELL) != 0u8 {
+                    m.ahead = top + at + j
+                    break
+                }
+            }
+            let land = k + r.drop
+            // The two cells after the last roof cell still belong to the train being left.
+            if !r.lava && land < n && !cells_have(grid, lane, n, k + 3u64, land, blocked) { m.fall = lane * n + land }
+        }
+    } else if (next & RAMP_FOOT) != 0u8 {
+        if k + r.climb < n { m.ahead = top + at + r.climb }
+    } else if (next & FLOOR_ACTION) != 0u8 {
+        let land = k + 1u64 + r.landing
+        if land < n && !cells_have(grid, lane, n, k + 2u64, land, blocked) { m.ahead = lane * n + land }
+    } else if (next & FLOOR_DUCK) != 0u8 {
+        // A roll keeps full control, so the runner can act again right behind the barrier.
+        if k + 2u64 < n && (grid[at + 2u64] & blocked) == 0u8 { m.ahead = at + 2u64 }
+    } else if (next & FLOOR_SOLID) == 0u8 {
+        m.ahead = at + 1u64
+    }
+    if lane > 0u64 { m.left = switch_target(grid, r, roof, lane, lane - 1u64, k) }
+    if lane < 2u64 { m.right = switch_target(grid, r, roof, lane, lane + 1u64, k) }
+    m
+}
+
+// True when every starting lane reaches the end and no reachable spot is a trap.
+priv fn route_is_fair(grid: Vec<u8>, n: u64, speed: f32, lava: bool) -> bool {
+    let r = RouteReach {
+        cells: n
+        landing: cell_of(speed * jump_velocity(JUMP_HEIGHT) / -GRAVITY) + 1u64
+        drop: cell_of(speed * std.f32.sqrt(2.0f32 * ROOF_HEIGHT / -GRAVITY)) + 1u64
+        climb: cell_of(RAMP_LENGTH) + 2u64
+        gap: cell_of(60.0f32)
+        lava: lava
+    }
+    let states = 6u64 * n
+    let open: Vec<bool> = Vec.filled(states, false)
+    for row in 0u64..6u64 {
+        let last = row * n + n - 1u64
+        open[last] = if row < 3u64 { !lava && (grid[last] & FLOOR_SOLID) == 0u8 } else { (grid[(row - 3u64) * n + n - 1u64] & ROOF_CELL) != 0u8 }
+    }
+    for back in 0u64..n - 1u64 {
+        let k = n - 2u64 - back
+        for row in 0u64..6u64 {
+            let roof = row >= 3u64
+            if lava && !roof { continue }
+            let lane = row % 3u64
+            if roof && (grid[lane * n + k] & ROOF_CELL) == 0u8 { continue }
+            let m = moves_from(grid, r, roof, lane, k)
+            open[row * n + k] = (m.ahead != NOWHERE && open[m.ahead]) || (m.fall != NOWHERE && open[m.fall]) || (m.left != NOWHERE && open[m.left]) || (m.right != NOWHERE && open[m.right])
+        }
+    }
+    let reached: Vec<bool> = Vec.filled(states, false)
+    // Consecutive hopeless cells up to and including each state.
+    let doomed: Vec<u32> = Vec.filled(states, 0u32)
+    for lane in 0u64..3u64 {
+        let start = (if lava { 3u64 * n } else { 0u64 }) + lane * n
+        if !open[start] { return false }
+        reached[start] = true
+    }
+    for k in 0u64..n - 1u64 {
+        for row in 0u64..6u64 {
+            let at = row * n + k
+            if !reached[at] { continue }
+            if !open[at] {
+                doomed[at] += 1u32
+                if doomed[at] > MAX_DOOMED_CELLS { return false }
+            }
+            let m = moves_from(grid, r, row >= 3u64, row % 3u64, k)
+            for to in [m.ahead, m.fall, m.left, m.right] {
+                if to == NOWHERE { continue }
+                reached[to] = true
+                if !open[at] { doomed[to] = std.num.max(doomed[to], doomed[at] + (to % n - k).to_u32() - 1u32) }
+            }
+        }
+    }
+    true
+}
+
+@derive(Copy)
+pub struct ChunkPair {
+    pub first: u32
+    pub second: u32
+    pub mirrors: u32   // bit 0 mirrors the first chunk, bit 1 the second
+    pub speed: f32
+}
+
+// Is the second chunk after the first fair from every starting lane at this speed?
+pub fn chunk_pair_is_fair(p: ChunkPair) -> bool {
+    let speed = p.speed
+    let lava = p.first >= LAVA_CHUNK_BASE
+    let g = Game { base_speed_target: speed, speed: speed }
+    let start = 0.0f32
+    if lava {
+        // Enter from a full-width roof, as after the opening ramps.
+        for lane in 0u32..3u32 { put_train(mut g, lane.to_i32() - 1i32, 0.0f32, 100.0f32) }
+        start = 100.0f32
+    }
+    let mid = start + build_chunk(mut g, p.first, (p.mirrors & 1u32) != 0u32, start)
+    let end = mid + build_chunk(mut g, p.second, (p.mirrors & 2u32) != 0u32, mid)
+    // A lava chunk ends on a roof, so stop on its last roof cell.
+    let n = cell_of(if lava { end - 2.0f32 * CELL } else { end })
+    let grid: Vec<u8> = Vec.filled(3u64 * n, 0u8)
+    paint_route(g, mut grid, n)
+    route_is_fair(grid, n, speed, lava)
+}
+
+pub fn first_unfair_pair() -> Option<ChunkPair> {
+    for speed in [140.0f32, 195.0f32, 250.0f32, 270.0f32] {
+        for family in 0u32..2u32 {
+            let base = if family == 0u32 { 0u32 } else { LAVA_CHUNK_BASE }
+            let count = if family == 0u32 { CLASSIC_CHUNK_KINDS } else { LAVA_CHUNK_KINDS }
+            for a in base..base + count {
+                for b in base..base + count {
+                    for mirrors in 0u32..4u32 {
+                        let pair = ChunkPair { first: a, second: b, mirrors: mirrors, speed: speed }
+                        if !chunk_pair_is_fair(pair) { return .Some(pair) }
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
+pub fn validate_chunk_fairness() -> bool { first_unfair_pair().is_none() }

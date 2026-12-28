@@ -1,0 +1,89 @@
+namespace subway_core
+
+// Deterministic gameplay random stream. Visual noise uses separate spatial indices.
+pub fn rng_next(mut state: u64) -> u64 {
+    let x = state ^ (state << 13u64)
+    let y = x ^ (x >> 7u64)
+    let z = y ^ (y << 17u64)
+    state = z
+    z
+}
+
+pub fn rng_u32(mut state: u64, bound: u32) -> u32 {
+    if bound == 0u32 {
+        return 0u32
+    }
+    let v = rng_next(mut state)
+    (v % bound.to_u64()).to_u32()
+}
+
+pub fn rng_f32(mut state: u64) -> f32 {
+    let v = rng_next(mut state) & 0x00FF_FFFFu64
+    v.to_f32() / 16777216.0f32
+}
+
+pub fn pack_argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
+    (a.to_u32() << 24u32) | (r.to_u32() << 16u32) | (g.to_u32() << 8u32) | b.to_u32()
+}
+
+@derive(Copy)
+pub struct Vec3 {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub fn v3(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3 { x: x, y: y, z: z }
+}
+
+// Two packed lanes at once. The weights sum to 256, so no lane carries.
+priv fn blend_channels(a: u32, b: u32, n: u32) -> u32 {
+    (((a & 0x00ff00ffu32) * (256u32 - n) + (b & 0x00ff00ffu32) * n) >> 8u32) & 0x00ff00ffu32
+}
+
+pub fn lerp_argb(a: u32, b: u32, t: f32) -> u32 {
+    if t <= 0.0 { return a }
+    if t >= 1.0 { return b }
+    let n = (256.0f32 * t).to_u32()
+    blend_channels(a, b, n) | (blend_channels(a >> 8u32, b >> 8u32, n) << 8u32)
+}
+
+@derive(Copy)
+pub struct RailCamera {
+    pub eye: Vec3
+    pub bend_x: f32
+    pub bend_y: f32
+    pub focus: f32
+    pub center_x: f32
+    pub center_y: f32
+    pub yaw_sin: f32
+    pub yaw_cos: f32
+    pub pitch_sin: f32
+    pub pitch_cos: f32
+}
+
+// Return pixel x, pixel y and unrotated forward distance for atmospheric fog.
+pub fn project_rail(c: RailCamera, p: Vec3) -> Vec3 {
+    let d = std.num.max(0.0f32, p.z - c.eye.z)
+    let dx = p.x - c.eye.x + c.bend_x * d * d
+    let dy = c.eye.y - p.y - c.bend_y * d * d
+    let side = dx * c.yaw_cos - d * c.yaw_sin
+    let forward = d * c.yaw_cos + dx * c.yaw_sin
+    let depth = forward * c.pitch_cos + dy * c.pitch_sin
+    let scale = c.focus / std.num.max(1.0f32, depth)
+    v3(c.center_x + side * scale, c.center_y + (dy * c.pitch_cos - forward * c.pitch_sin) * scale, d)
+}
+
+test "rail projection bends only in front of the camera and blends alpha" {
+    let cam = RailCamera {
+        eye: v3(1.0,2.0,3.0), bend_x: 0.01, bend_y: -0.02
+        focus: 100.0, center_x: 40.0, center_y: 50.0
+        yaw_sin: 0.0, yaw_cos: 1.0, pitch_sin: 0.0, pitch_cos: 1.0
+    }
+    let p = project_rail(cam,v3(1.0,2.0,13.0))
+    assert p.z == 10.0 && p.x == 50.0 && p.y == 70.0
+    let back = project_rail(cam,v3(1.0,2.0,1.0))
+    assert back.z == 0.0 && back.x == 40.0 && back.y == 50.0
+    assert lerp_argb(0xff00ff00,0x00ff00ff,0.5) == 0x7f7f7f7f
+}

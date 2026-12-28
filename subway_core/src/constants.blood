@@ -1,0 +1,254 @@
+namespace subway_core
+
+// =============================================================================
+// REA-Verified Gameplay & Physics Constants (docs/re-gameplay-spec.md)
+// Evidence ID: ev_7520c44c7e04e01c114d6f6ed9384749ea8b06a591d3fc550043dc22e7fd4e2e
+// =============================================================================
+
+// World & Lanes (WorldConstants)
+pub const NUM_LANES: i32 = 3i32
+pub const LANE_WIDTH: f32 = 20.0f32
+pub const TOTAL_WIDTH: f32 = 60.0f32
+pub const CELL_HEIGHT: f32 = 14.0f32
+pub const CELL_DEPTH: f32 = 11.25f32
+pub const HALF_CELL_DEPTH: f32 = 5.625f32
+pub const ROOF_HEIGHT: f32 = 28.0f32
+
+// Fixed deterministic simulation step (120 Hz)
+pub const FIXED_DT: f32 = 0.008333333f32
+pub const FIXED_DT_F64: f64 = 0.008333333333333333f64
+
+// Character Motor (CharacterMotorConfig)
+pub const GRAVITY: f32 = -200.0f32
+pub const GLIDE_GRAVITY: f32 = -25.0f32
+pub const GLIDE_MAX_DURATION: f32 = 1.5f32
+pub const JUMP_HEIGHT: f32 = 20.0f32
+pub const HIGH_JUMP_HEIGHT: f32 = 40.0f32
+pub const AIR_JUMP_HEIGHT: f32 = 20.0f32
+pub const HIGH_AIR_JUMP_HEIGHT: f32 = 9.0f32
+pub const COYOTE_TIME: f32 = 0.15f32
+pub const JUMP_DIVE_VY: f32 = -90.0f32
+pub const FAST_DIVE_VY: f32 = -250.0f32
+pub const ROLL_DURATION: f32 = 0.6f32
+pub const LANE_CHANGE_BASE_DURATION: f32 = 0.27f32
+pub const FLY_LANE_CHANGE_DURATION: f32 = 0.54f32
+pub const ZAP_LANE_CHANGE_DURATION: f32 = 0.09f32
+pub const LANE_REVERSE_MIN_Z: f32 = 1.5f32
+pub const COLLIDER_HEIGHT: f32 = 9.0f32
+pub const ROLL_COLLIDER_HEIGHT: f32 = 4.5f32
+pub const COLLIDER_HALF_WIDTH: f32 = 4.0f32
+pub const COLLIDER_HALF_DEPTH: f32 = 4.0f32
+pub const LOWER_IMPACT_RATIO: f32 = 0.33f32
+pub const UPPER_IMPACT_RATIO: f32 = 0.66f32
+pub const CORNER_DEPTH_MIN: f32 = 8.0f32
+pub const CORNER_DEPTH_MAX: f32 = 13.0f32
+pub const CORNER_WIDTH: f32 = 5.66f32
+pub const SURFACE_MAX_UP_SPEED: f32 = 75.0f32
+pub const SKIP_HOLES_LOOKAHEAD: f32 = 4.0f32
+
+// Obstacles clearances
+pub const LOW_BARRIER_HEIGHT: f32 = 10.0f32
+pub const HIGH_BARRIER_BOTTOM: f32 = 6.0f32
+pub const HIGH_BARRIER_TOP: f32 = 18.0f32
+pub const FULL_BARRIER_HEIGHT: f32 = 22.0f32
+pub const BUSH_HEIGHT: f32 = 8.0f32
+pub const PILLAR_HEIGHT: f32 = 34.0f32
+
+// Input buffering & gestures
+pub const INPUT_BUFFER_DURATION: f32 = 0.5f32
+pub const DOUBLE_TAP_WINDOW: f32 = 0.3f32
+
+// Speed Progression (default config: 140 -> 250 over 179s linear)
+pub const START_SPEED: f32 = 140.0f32
+pub const MAX_SPEED: f32 = 250.0f32
+pub const SPEED_RAMP_SECONDS: f32 = 179.0f32
+
+// Scoring
+pub const POINTS_PER_DISTANCE: f64 = 0.1f64
+pub const POINTS_PER_COIN: f64 = 1.0f64
+pub const MAX_MISSION_MULTIPLIER: u32 = 30u32
+pub const MYSTERY_BONUS_MULT: u32 = 10u32
+pub const MYSTERY_EFFECT_DURATION: f32 = 15.0f32
+
+// Stumble & Pursuer (StumbleConfig + ChaserBehaviour)
+pub const STUMBLE_DURATION: f32 = 5.0f32
+pub const STUMBLE_DEATH_DELAY: f32 = 0.2f32
+pub const REVIVE_GRACE_DURATION: f32 = 1.0f32
+pub const CHASER_MIN_DIST: f32 = 10.0f32
+pub const CHASER_MAX_DIST: f32 = 30.0f32
+pub const CHASER_CATCHUP_TIME: f32 = 0.7f32
+pub const CHASER_FALLBACK_TIME: f32 = 1.5f32
+pub const CHASER_LANE_SMOOTH: f32 = 0.1f32
+pub const CHASER_HEIGHT_SMOOTH: f32 = 0.3f32
+pub const CHASER_JUMP_SCALE: f32 = 0.7f32
+
+// Run State Timings
+pub const RESUME_COUNTDOWN_SPEED: f32 = 1.75f32
+pub const SAVE_ME_OFFER_DURATION: f32 = 5.0f32
+pub const BOOSTER_OFFER_DURATION: f32 = 5.0f32
+pub const REVIVE_CLEAR_BASE_DIST: f32 = 250.0f32
+
+// Power-Ups & Hoverboard
+pub const BOARD_DURATION: f32 = 30.0f32
+pub const BOARD_COOLDOWN: f32 = 5.0f32
+pub const SHIELD_DURATION: f32 = 30.0f32
+pub const JETPACK_HEIGHT: f32 = 95.0f32
+pub const JETPACK_SPEED_MULT: f32 = 2.0f32
+pub const JETPACK_RISE_TIME: f32 = 1.5f32
+pub const JETPACK_COIN_LEAD: f32 = 200.0f32
+pub const JETPACK_COIN_SPACING: f32 = 30.0f32
+pub const POGO_DURATION: f32 = 2.8f32
+pub const POGO_HEIGHT: f32 = 160.0f32
+pub const POGO_LENGTH: f32 = 300.0f32
+pub const POGO_APEX_TIME: f32 = 0.5f32
+pub const MAGNET_PULL_SPEED: f32 = 150.0f32
+pub const MAGNET_RADIUS: f32 = 50.0f32
+pub const SNEAKER_PULL_SPEED: f32 = 200.0f32
+pub const SNEAKER_PULL_RADIUS: f32 = 28.0f32
+
+// Track Streaming & Origin Reset
+pub const ROUTE_START_Z: f32 = 180.0f32
+pub const TRACK_PLACE_AHEAD: f32 = 2000.0f32
+pub const TRACK_SPAWN_AHEAD: f32 = 1800.0f32
+pub const TRACK_CLEANUP_BEHIND: f32 = 300.0f32
+pub const WORLD_ORIGIN_RESET_Z: f32 = 50000.0f32
+pub const PICKUP_MIN_SPACING: f32 = 1200.0f32
+
+// Camera & Curved World
+pub const CAM_OFFSET_Y: f32 = 33.0f32
+pub const CAM_OFFSET_Z: f32 = -33.0f32
+pub const CAM_FLY_OFFSET_Y: f32 = 32.4f32
+pub const CAM_LATERAL_FACTOR: f32 = 0.75f32
+pub const CAM_FLY_LATERAL_FACTOR: f32 = 0.9f32
+pub const CAM_FOV_DEG: f32 = 68.0f32
+pub const BEND_X_DEFAULT: f32 = -0.0005f32
+pub const BEND_Y_DEFAULT: f32 = -0.0003f32
+
+// Screen IDs
+pub const SCREEN_HOME: u32 = 0u32
+pub const SCREEN_ENTER_RUN: u32 = 1u32
+pub const SCREEN_PLAYING: u32 = 2u32
+pub const SCREEN_PAUSED: u32 = 3u32
+pub const SCREEN_RESUME_COUNTDOWN: u32 = 4u32
+pub const SCREEN_SAVE_ME: u32 = 5u32
+pub const SCREEN_GAME_OVER: u32 = 6u32
+pub const SCREEN_SHOP: u32 = 7u32
+pub const SCREEN_CHARACTERS: u32 = 8u32
+pub const SCREEN_BOARDS: u32 = 9u32
+pub const SCREEN_MISSIONS: u32 = 10u32
+pub const SCREEN_CITIES: u32 = 11u32
+pub const SCREEN_SETTINGS: u32 = 12u32
+
+// Game Mode IDs
+pub const MODE_CLASSIC: u32 = 0u32
+pub const MODE_TIME_ATTACK: u32 = 1u32
+pub const MODE_FLOOR_IS_LAVA: u32 = 2u32
+pub const MODE_MYSTERY_HURDLES: u32 = 3u32
+
+// City Theme IDs (6 bundled themes)
+pub const CITY_NORTH_POLE_NIGHT: u32 = 0u32
+pub const CITY_COSMIC_CROSSROADS: u32 = 1u32
+pub const CITY_FLOOR_IS_LAVA: u32 = 2u32
+pub const CITY_PLANT_INVASION: u32 = 3u32
+pub const CITY_WINTER_METRO: u32 = 4u32
+pub const CITY_VIENNA_EXPRESS: u32 = 5u32
+
+// Gameplay Input Action IDs
+pub const INPUT_NONE: u32 = 0u32
+pub const INPUT_LEFT: u32 = 1u32
+pub const INPUT_RIGHT: u32 = 2u32
+pub const INPUT_UP: u32 = 3u32
+pub const INPUT_DOWN: u32 = 4u32
+pub const INPUT_HOVERBOARD: u32 = 5u32
+pub const INPUT_PAUSE_TOGGLE: u32 = 6u32
+pub const INPUT_HEADSTART: u32 = 7u32
+pub const INPUT_SCORE_BOOSTER: u32 = 8u32
+
+// UI Action Operation IDs
+pub const UI_START_RUN: u32 = 1u32
+pub const UI_RESUME_RUN: u32 = 2u32
+pub const UI_QUIT_HOME: u32 = 3u32
+pub const UI_OPEN_SCREEN: u32 = 4u32
+pub const UI_SAVE_ME_ACCEPT: u32 = 5u32
+pub const UI_SAVE_ME_DECLINE: u32 = 6u32
+pub const UI_BUY_CONSUMABLE: u32 = 7u32
+pub const UI_BUY_UPGRADE: u32 = 8u32
+pub const UI_SELECT_OR_BUY_CHAR: u32 = 9u32
+pub const UI_SELECT_OR_BUY_BOARD: u32 = 10u32
+pub const UI_SELECT_CITY: u32 = 11u32
+pub const UI_SELECT_MODE: u32 = 12u32
+pub const UI_SKIP_MISSION: u32 = 13u32
+pub const UI_OPEN_BOX: u32 = 14u32
+pub const UI_TOGGLE_SFX: u32 = 15u32
+pub const UI_TOGGLE_MUSIC: u32 = 16u32
+pub const UI_RESTART_RUN: u32 = 17u32
+
+// Audio Cue IDs
+pub const SFX_SWIPE: u32 = 1u32
+pub const SFX_JUMP: u32 = 2u32
+pub const SFX_SUPER_JUMP: u32 = 3u32
+pub const SFX_LAND: u32 = 4u32
+pub const SFX_ROLL: u32 = 5u32
+pub const SFX_COIN: u32 = 6u32
+pub const SFX_POWER_UP: u32 = 7u32
+pub const SFX_POWER_DOWN: u32 = 8u32
+pub const SFX_BOARD_ON: u32 = 9u32
+pub const SFX_BOARD_BREAK: u32 = 10u32
+pub const SFX_STUMBLE: u32 = 11u32
+pub const SFX_CRASH: u32 = 12u32
+pub const SFX_REVIVE: u32 = 13u32
+pub const SFX_HEADSTART: u32 = 14u32
+pub const SFX_SCORE_BOOSTER: u32 = 15u32
+pub const SFX_TRAIN_PASS: u32 = 16u32
+pub const SFX_MISSION_DONE: u32 = 17u32
+pub const SFX_MYSTERY_BOX: u32 = 18u32
+pub const SFX_HIGH_SCORE: u32 = 19u32
+pub const SFX_UI_TAP: u32 = 20u32
+pub const SFX_WORD_LETTER: u32 = 21u32
+
+// Triangle sharp-edge bitmask (matches Blood ui.engine.TRI_SHARP_*)
+pub const TRI_SHARP_ALL: u32 = 56u32
+
+// Power-up duration tables (7 levels, L0..L6, REA verified)
+pub fn jetpack_duration_for_level(level: u32) -> f32 {
+    if level == 0u32 { 8.0f32 }
+    else if level == 1u32 { 9.0f32 }
+    else if level == 2u32 { 10.5f32 }
+    else if level == 3u32 { 12.5f32 }
+    else if level == 4u32 { 15.0f32 }
+    else if level == 5u32 { 19.0f32 }
+    else { 25.0f32 }
+}
+
+pub fn standard_power_duration_for_level(level: u32) -> f32 {
+    if level == 0u32 { 10.0f32 }
+    else if level == 1u32 { 11.5f32 }
+    else if level == 2u32 { 13.4f32 }
+    else if level == 3u32 { 15.8f32 }
+    else if level == 4u32 { 19.0f32 }
+    else if level == 5u32 { 24.0f32 }
+    else { 30.0f32 }
+}
+
+pub fn headstart_speed_for_tier(tier: u32) -> f32 {
+    if tier <= 1u32 { 400.0f32 }
+    else if tier == 2u32 { 550.0f32 }
+    else { 700.0f32 }
+}
+
+pub fn headstart_duration_for_tier(tier: u32) -> f32 {
+    if tier <= 1u32 { 6.0f32 }
+    else if tier == 2u32 { 8.0f32 }
+    else { 10.0f32 }
+}
+
+pub fn score_booster_bonus_for_tier(tier: u32) -> u32 {
+    if tier == 0u32 { 0u32 }
+    else if tier == 1u32 { 5u32 }
+    else if tier == 2u32 { 6u32 }
+    else { 7u32 }
+}
+
+pub fn lane_center_x(lane: i32) -> f32 {
+    lane.to_f32() * LANE_WIDTH
+}

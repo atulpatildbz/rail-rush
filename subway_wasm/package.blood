@@ -1,0 +1,26 @@
+Package {
+    name: "subway_wasm"
+    caps: []
+    deps: [
+        Dep { name: "subway_core" }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "subway_create"
+            "subway_destroy"
+            "subway_set_viewport"
+            "subway_step"
+            "subway_input"
+            "subway_ui_action"
+            "subway_copy_tris"
+            "subway_copy_audio"
+            "subway_hud"
+            "subway_save_state"
+            "subway_load_state"
+            "subway_sim_hash"
+        ]
+        common: Link {
+            ld_flags: ["--export-memory"]
+        }
+    }
+}

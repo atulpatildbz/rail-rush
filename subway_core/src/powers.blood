@@ -1,0 +1,339 @@
+namespace subway_core
+
+// Power-ups, flight, boosters, boards and crash absorbers.
+
+priv const LANDING_CLEAR_SECONDS: f32 = 1.7f32
+pub const TIME_BONUS_SECONDS: f32 = 5.0f32
+
+// Seconds left on the mystery double jump. The shared Game struct has no field of its own for
+// it; hosts detect double taps themselves, which leaves `last_tap_time` free to hold it.
+pub fn mystery_double_jump_left(g: Game) -> f32 {
+    std.num.max(0.0f32, g.last_tap_time)
+}
+
+pub fn base_multiplier(g: Game) -> u32 {
+    std.num.clamp(g.profile.mission_set, 1u32, MAX_MISSION_MULTIPLIER)
+}
+
+pub fn total_multiplier(g: Game) -> u32 {
+    let mystery = if g.mystery_bonus_t > 0.0f32 { MYSTERY_BONUS_MULT } else { 0u32 }
+    let sum = base_multiplier(g) + score_booster_bonus_for_tier(g.score_booster_tier) + mystery
+    if g.double_score_t > 0.0f32 { sum * 2u32 } else { sum }
+}
+
+// ---------------------------------------------------------------------------
+// Flight
+// ---------------------------------------------------------------------------
+
+priv fn enter_air(mut g: Game, state: MotorState) {
+    cancel_stumble(mut g)
+    g.grounded = false
+    g.on_train_top = false
+    g.vy = 0.0f32
+    g.roll_t = 0.0f32
+    g.coyote_t = 0.0f32
+    g.input_buf = InputBuffer {}
+    g.motor_state = state
+}
+
+// Sky trail: runs of coins in one lane joined by a short diagonal to the next.
+priv fn spawn_sky_coins(mut g: Game, from_z: f32, to_z: f32) {
+    let y = JETPACK_HEIGHT + 6.0f32
+    let z = from_z
+    let lane = g.target_lane
+    let left = 6u32 + rng_u32(mut g.rng_state, 6u32)
+    while z < to_z {
+        g.coins.push(Coin { x: lane_center_x(lane), y: y, z: z, collected: false, sky: true })
+        z += JETPACK_COIN_SPACING
+        left -= 1u32
+        if left > 0u32 { continue }
+        let step = if lane == 0i32 { if rng_u32(mut g.rng_state, 2u32) == 0u32 { -1i32 } else { 1i32 } } else { -lane }
+        for k in 1u32..3u32 {
+            if z >= to_z { break }
+            let x = lane_center_x(lane) + step.to_f32() * LANE_WIDTH * k.to_f32() / 3.0f32
+            g.coins.push(Coin { x: x, y: y, z: z, collected: false, sky: true })
+            z += JETPACK_COIN_SPACING
+        }
+        lane += step
+        left = 6u32 + rng_u32(mut g.rng_state, 6u32)
+    }
+}
+
+pub fn start_jetpack(mut g: Game) {
+    let already_up = g.jetpack_t > 0.0f32
+    if !already_up {
+        g.pogo_start_y = g.y
+        g.jetpack_rise_t = 0.0f32
+    }
+    g.pogo_t = 0.0f32
+    g.jetpack_is_headstart = false
+    g.jetpack_max = jetpack_duration_for_level(g.profile.upg_jetpack)
+    g.jetpack_t = g.jetpack_max
+    g.jetpack_start_z = g.z
+    g.jetpack_end_z = g.z + g.base_speed_target * JETPACK_SPEED_MULT * g.jetpack_max
+    enter_air(mut g, MotorState.Flying)
+    g.coins.retain { c => !c.sky }
+    let from = g.z + JETPACK_COIN_LEAD
+    let to = g.jetpack_end_z - JETPACK_COIN_SPACING
+    spawn_sky_coins(mut g, from, to)
+}
+
+// Each press inside the offer window spends one headstart and raises the tier.
+pub fn use_headstart(mut g: Game) {
+    if g.screen != SCREEN_PLAYING || g.booster_offer_t <= 0.0f32 { return }
+    if g.profile.headstarts == 0u32 || g.headstart_tier >= 3u32 { return }
+    if g.jetpack_t > 0.0f32 && !g.jetpack_is_headstart { return }
+    if g.jetpack_t <= 0.0f32 {
+        g.jetpack_start_z = g.z
+        g.jetpack_rise_t = 0.0f32
+        g.pogo_start_y = g.y
+        g.pogo_t = 0.0f32
+    }
+    g.profile.headstarts -= 1u32
+    g.headstart_tier += 1u32
+    g.jetpack_is_headstart = true
+    g.jetpack_max = headstart_duration_for_tier(g.headstart_tier)
+    g.jetpack_end_z = g.jetpack_start_z + headstart_speed_for_tier(g.headstart_tier) * g.jetpack_max
+    g.jetpack_t = g.jetpack_max
+    enter_air(mut g, MotorState.Flying)
+    emit_audio(mut g, SFX_HEADSTART, g.headstart_tier, 1.0f32)
+}
+
+pub fn use_score_booster(mut g: Game) {
+    if g.screen != SCREEN_PLAYING || g.booster_offer_t <= 0.0f32 { return }
+    if g.profile.score_boosters == 0u32 || g.score_booster_tier >= 3u32 { return }
+    g.profile.score_boosters -= 1u32
+    g.score_booster_tier += 1u32
+    emit_audio(mut g, SFX_SCORE_BOOSTER, g.score_booster_tier, 1.0f32)
+}
+
+pub fn start_pogo(mut g: Game) {
+    if g.jetpack_t > 0.0f32 { return }
+    g.pogo_t = POGO_DURATION
+    g.pogo_start_z = g.z
+    g.pogo_start_y = g.y
+    enter_air(mut g, MotorState.Pogo)
+    // Fifteen rows along the arc, starting 58 u in.
+    let x = lane_center_x(g.target_lane)
+    for i in 0u32..15u32 {
+        let d = 58.0f32 + i.to_f32() * 15.0f32
+        g.coins.push(Coin { x: x, y: pogo_height(g, d / POGO_LENGTH) + 6.0f32, z: g.z + d, collected: false, sky: true })
+    }
+}
+
+priv fn pogo_height(g: Game, p: f32) -> f32 {
+    g.pogo_start_y * (1.0f32 - p) + POGO_HEIGHT * 4.0f32 * p * (1.0f32 - p)
+}
+
+priv fn leave_air(mut g: Game) {
+    g.motor_state = MotorState.Falling
+    g.vy = 0.0f32
+    g.jump_count = 1u32
+    g.glide_t = 0.0f32
+    clear_landing_zone(mut g, g.base_speed_target * LANDING_CLEAR_SECONDS)
+    emit_audio(mut g, SFX_POWER_DOWN, 0u32, 0.7f32)
+}
+
+priv fn finish_headstart(mut g: Game) {
+    let offset = if g.headstart_tier <= 1u32 { 0.01f64 } else if g.headstart_tier == 2u32 { 0.5f64 } else { 1.0f64 }
+    g.elapsed_run_time += offset * SPEED_RAMP_SECONDS.to_f64()
+    // The runner stays invincible until touchdown; land_on clears jetpack_is_headstart.
+    let next_speed = run_speed_at(g.elapsed_run_time, 0.0f32, 0.0f32)
+    let z = g.z + next_speed * 1.05f32 + 30.0f32
+    let x = lane_center_x(g.target_lane)
+    let drops = [PickupKind.Magnet, PickupKind.DoubleScore, PickupKind.Sneakers]
+    for i in 0u64..3u64 {
+        g.pickups.push(Pickup { kind: drops[i], lane: g.target_lane, x: x, y: 7.0f32, z: z + i.to_f32() * 30.0f32, collected: false })
+    }
+    g.base_speed_target = next_speed
+}
+
+pub fn step_flight(mut g: Game, dt: f32) {
+    if g.jetpack_t > 0.0f32 {
+        g.jetpack_rise_t = std.num.min(JETPACK_RISE_TIME, g.jetpack_rise_t + dt)
+        let t = g.jetpack_rise_t / JETPACK_RISE_TIME
+        g.y = g.pogo_start_y + (JETPACK_HEIGHT - g.pogo_start_y) * t * t * (3.0f32 - 2.0f32 * t)
+        if g.z < g.jetpack_end_z {
+            g.jetpack_t = std.num.max(0.001f32, (g.jetpack_end_z - g.z) / g.speed)
+            return
+        }
+        g.jetpack_t = 0.0f32
+        if g.jetpack_is_headstart { finish_headstart(mut g) }
+        leave_air(mut g)
+        return
+    }
+    let p = (g.z - g.pogo_start_z) / POGO_LENGTH
+    if p < 1.0f32 {
+        g.y = pogo_height(g, p)
+        g.pogo_t = std.num.max(0.001f32, POGO_LENGTH * (1.0f32 - p) / g.speed)
+        return
+    }
+    g.pogo_t = 0.0f32
+    g.y = 0.0f32
+    leave_air(mut g)
+}
+
+// ---------------------------------------------------------------------------
+// Boards and absorbers
+// ---------------------------------------------------------------------------
+
+pub fn use_board(mut g: Game) {
+    if g.screen != SCREEN_PLAYING || g.board_t > 0.0f32 || g.board_cd > 0.0f32 { return }
+    if g.profile.hoverboards == 0u32 || is_flying(g) { return }
+    g.profile.hoverboards -= 1u32
+    g.board_t = BOARD_DURATION
+    g.run_boards_used += 1u32
+    cancel_stumble(mut g)
+    add_mission_progress(mut g, MISSION_BOARDS, 1u32)
+    emit_audio(mut g, SFX_BOARD_ON, 0u32, 1.0f32)
+}
+
+pub fn break_board(mut g: Game) {
+    g.board_t = 0.0f32
+    g.board_cd = BOARD_COOLDOWN
+    g.shake_t = 0.4f32
+    g.flash_t = 0.2f32
+    cancel_stumble(mut g)
+    clear_ahead(mut g)
+    auto_hop(mut g)
+    burst_particles(mut g, 24u32, 0xFF4DD0E1u32)
+    emit_audio(mut g, SFX_BOARD_BREAK, 0u32, 1.0f32)
+}
+
+pub fn break_shield(mut g: Game) {
+    g.shield_t = 0.0f32
+    g.shake_t = 0.3f32
+    g.flash_t = 0.2f32
+    cancel_stumble(mut g)
+    clear_ahead(mut g)
+    burst_particles(mut g, 16u32, 0xFF80D8FFu32)
+    emit_audio(mut g, SFX_BOARD_BREAK, 1u32, 0.8f32)
+}
+
+pub fn burst_particles(mut g: Game, count: u32, color: u32) {
+    // A private stream keeps cosmetics from disturbing the track generator.
+    let rng = (g.sim_ticks + 1u64).wrapping_mul(0x9E37_79B9_7F4A_7C15u64) | 1u64
+    for _ in 0u32..count {
+        if g.particles.len() >= 160u64 { return }
+        let vx = (rng_f32(mut rng) - 0.5f32) * 90.0f32
+        let vy = 30.0f32 + rng_f32(mut rng) * 70.0f32
+        let vz = g.speed + (rng_f32(mut rng) - 0.3f32) * 80.0f32
+        let life = 0.4f32 + rng_f32(mut rng) * 0.5f32
+        g.particles.push(Particle {
+            x: g.x, y: g.y + 5.0f32, z: g.z
+            vx: vx, vy: vy, vz: vz
+            size: 1.0f32 + rng_f32(mut rng) * 1.8f32
+            life: life, max_life: life, color: color
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Collecting and timers
+// ---------------------------------------------------------------------------
+
+priv fn apply_mystery_power(mut g: Game) {
+    let roll = rng_u32(mut g.rng_state, 4u32)
+    if roll == 0u32 { g.double_coins_t = MYSTERY_EFFECT_DURATION }
+    else if roll == 1u32 { g.mystery_bonus_t = MYSTERY_EFFECT_DURATION }
+    else if roll == 2u32 { g.last_tap_time = MYSTERY_EFFECT_DURATION }
+    else {
+        g.shield_t = SHIELD_DURATION
+        cancel_stumble(mut g)
+    }
+}
+
+// Re-collecting an active power restarts its timer; time never adds up.
+pub fn collect_pickup(mut g: Game, kind: PickupKind) {
+    if kind == PickupKind.Coin {
+        collect_coin(mut g)
+        return
+    }
+    if kind == PickupKind.Key {
+        g.profile.keys = add_capped(g.profile.keys, 1u32)
+        emit_audio(mut g, SFX_POWER_UP, 2u32, 0.8f32)
+        return
+    }
+    if kind == PickupKind.MysteryBox {
+        g.mystery_boxes_queued += 1u32
+        emit_audio(mut g, SFX_MYSTERY_BOX, 0u32, 0.8f32)
+        return
+    }
+    if kind == PickupKind.DailyLetter {
+        collect_letter(mut g)
+        return
+    }
+    if kind == PickupKind.TimeBonus {
+        g.time_attack_left += TIME_BONUS_SECONDS
+        emit_audio(mut g, SFX_POWER_UP, 1u32, 0.8f32)
+        return
+    }
+    g.run_powerups_picked += 1u32
+    add_mission_progress(mut g, MISSION_POWERUPS, 1u32)
+    emit_audio(mut g, SFX_POWER_UP, 0u32, 1.0f32)
+    if kind == PickupKind.Magnet {
+        g.magnet_max = standard_power_duration_for_level(g.profile.upg_magnet)
+        g.magnet_t = g.magnet_max
+    } else if kind == PickupKind.DoubleScore {
+        g.double_score_max = standard_power_duration_for_level(g.profile.upg_double)
+        g.double_score_t = g.double_score_max
+    } else if kind == PickupKind.Sneakers {
+        g.sneakers_max = standard_power_duration_for_level(g.profile.upg_sneakers)
+        g.sneakers_t = g.sneakers_max
+    } else if kind == PickupKind.Jetpack {
+        start_jetpack(mut g)
+    } else if kind == PickupKind.PogoStick {
+        start_pogo(mut g)
+    } else if kind == PickupKind.Shield {
+        g.shield_t = SHIELD_DURATION
+        cancel_stumble(mut g)
+    } else {
+        apply_mystery_power(mut g)
+    }
+}
+
+pub fn collect_coin(mut g: Game) {
+    let n = if g.double_coins_t > 0.0f32 { 2u32 } else { 1u32 }
+    g.run_coins += n
+    // Coins score with the base multiplier only.
+    g.score_f64 += POINTS_PER_COIN * base_multiplier(g).to_f64()
+    add_mission_progress(mut g, MISSION_COINS, n)
+    emit_audio(mut g, SFX_COIN, g.coin_pitch_step, 0.6f32)
+    g.coin_pitch_step = std.num.min(12u32, g.coin_pitch_step + 1u32)
+    g.coin_pitch_timer = 0.6f32
+}
+
+priv fn count_down(mut g: Game, t: f32, dt: f32) -> f32 {
+    if t <= 0.0f32 { return 0.0f32 }
+    let left = t - dt
+    if left > 0.0f32 { return left }
+    emit_audio(mut g, SFX_POWER_DOWN, 0u32, 0.6f32)
+    0.0f32
+}
+
+pub fn step_powers(mut g: Game, dt: f32) {
+    let flying = is_flying(g)
+    g.booster_offer_t = std.num.max(0.0f32, g.booster_offer_t - dt)
+    g.magnet_t = count_down(mut g, g.magnet_t, dt)
+    g.double_score_t = count_down(mut g, g.double_score_t, dt)
+    g.mystery_bonus_t = count_down(mut g, g.mystery_bonus_t, dt)
+    g.double_coins_t = count_down(mut g, g.double_coins_t, dt)
+    g.shield_t = count_down(mut g, g.shield_t, dt)
+    // Jump powers pause in the air, so a flight never wastes them.
+    if !flying {
+        g.sneakers_t = count_down(mut g, g.sneakers_t, dt)
+        if g.last_tap_time > 0.0f32 { g.last_tap_time = count_down(mut g, g.last_tap_time, dt) }
+    }
+    let power = active_board_power(g)
+    let board_paused = flying && (power == BoardPower.SuperJump || power == BoardPower.DoubleJump)
+    if g.board_t > 0.0f32 {
+        if !board_paused {
+            g.board_t = count_down(mut g, g.board_t, dt)
+            if g.board_t <= 0.0f32 { g.board_cd = BOARD_COOLDOWN }
+        }
+    } else {
+        g.board_cd = std.num.max(0.0f32, g.board_cd - dt)
+    }
+    g.coin_pitch_timer = std.num.max(0.0f32, g.coin_pitch_timer - dt)
+    if g.coin_pitch_timer <= 0.0f32 { g.coin_pitch_step = 0u32 }
+}

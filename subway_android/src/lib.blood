@@ -1,0 +1,96 @@
+namespace subway_android
+
+@export("subway_create")
+pub fn create() -> u64 {
+    std.hot.box_new_shared(subway_core.new_game())
+}
+
+@export("subway_destroy")
+pub fn destroy(handle: u64) -> u32 {
+    if std.hot.try_box_drop<subway_core.Game>(handle) { 1u32 } else { 0u32 }
+}
+
+@export("subway_set_viewport")
+pub fn set_viewport(handle: u64, w: f32, h: f32) -> u32 {
+    std.hot.try_with_box_mut<subway_core.Game, u32>(handle) { mut g =>
+        subway_core.set_viewport(mut g, w, h)
+        1u32
+    } ?? 0u32
+}
+
+@export("subway_step")
+pub fn step(handle: u64, dt: f32) -> u32 {
+    std.hot.try_with_box_mut<subway_core.Game, u32>(handle) { mut g =>
+        subway_core.step(mut g, dt)
+        g.tris.len().to_u32()
+    } ?? 0u32
+}
+
+@export("subway_input")
+pub fn input(handle: u64, action: u32) -> u32 {
+    std.hot.try_with_box_mut<subway_core.Game, u32>(handle) { mut g =>
+        subway_core.handle_input(mut g, action)
+        1u32
+    } ?? 0u32
+}
+
+@export("subway_ui_action")
+pub fn ui_action(handle: u64, op: u32, arg: u32) -> u32 {
+    std.hot.try_with_box_mut<subway_core.Game, u32>(handle) { mut g =>
+        subway_core.apply_ui_action(mut g, op, arg)
+        1u32
+    } ?? 0u32
+}
+
+@export("subway_copy_tris")
+pub fn copy_tris(handle: u64, mut out: [subway_core.RenderTri]) -> u32 {
+    std.hot.try_with_box<subway_core.Game, u32>(handle) { g =>
+        let n = std.num.min(g.tris.len(), out.len())
+        for i in 0..n { out[i] = g.tris[i] }
+        n.to_u32()
+    } ?? 0u32
+}
+
+@export("subway_copy_audio")
+pub fn copy_audio(handle: u64, mut out: [subway_core.AudioCue]) -> u32 {
+    std.hot.try_with_box<subway_core.Game, u32>(handle) { g =>
+        let n = std.num.min(g.audio_events.len(), out.len())
+        for i in 0..n { out[i] = g.audio_events[i] }
+        n.to_u32()
+    } ?? 0u32
+}
+
+@export("subway_hud")
+pub fn hud(handle: u64, mut out: subway_core.HudState) -> u32 {
+    std.hot.try_with_box<subway_core.Game, u32>(handle) { g =>
+        out = subway_core.hud(g)
+        1u32
+    } ?? 0u32
+}
+
+@export("subway_save_state")
+pub fn save_state(handle: u64, mut out: subway_core.SaveProfile) -> u32 {
+    std.hot.try_with_box<subway_core.Game, u32>(handle) { g =>
+        out = g.profile
+        1u32
+    } ?? 0u32
+}
+
+@export("subway_load_state")
+pub fn load_state(handle: u64, profile: subway_core.SaveProfile) -> u32 {
+    std.hot.try_with_box_mut<subway_core.Game, u32>(handle) { mut g =>
+        if profile.version == 1u32 {
+            g.profile = profile
+            1u32
+        } else {
+            0u32
+        }
+    } ?? 0u32
+}
+
+@export("subway_sim_hash")
+pub fn sim_hash(handle: u64) -> u64 {
+    std.hot.try_with_box<subway_core.Game, u64>(handle) { g =>
+        subway_core.sim_hash(g)
+    } ?? 0u64
+}
