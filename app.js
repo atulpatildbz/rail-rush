@@ -628,28 +628,21 @@ function controls(game,synth) {
 
 async function start() {
   const game=new Engine(await loadEngine())
-  const gl=canvas.getContext('webgl2',{antialias:true,alpha:false,depth:true,stencil:false,powerPreference:'high-performance'})
-  if (!gl) throw Error('WebGL2 is required to play Rail Rush.')
-  let draw=renderer(gl)
+  if (!canvas.getContext('webgl2',{antialias:false,alpha:false,stencil:false,powerPreference:'high-performance'})) {
+    throw Error('WebGL2 is required to play Rail Rush.')
+  }
+  const {resize,draw}=renderer(canvas)
   const synth=new Synth()
   controls(game,synth)
-  canvas.addEventListener('webglcontextlost',ev=>ev.preventDefault())
-  canvas.addEventListener('webglcontextrestored',()=>{draw=renderer(gl)})
   let last=performance.now()
   const frame=now=>{
-    const ratio=Math.min(window.devicePixelRatio || 1,2)
-    const w=Math.max(1,Math.round(canvas.clientWidth*ratio)), h=Math.max(1,Math.round(canvas.clientHeight*ratio))
-    if (canvas.width!==w || canvas.height!==h || screen===-1) {
-      canvas.width=w
-      canvas.height=h
-      game.e.subway_set_viewport(game.h,w,h)
-    }
+    if (resize()) game.e.subway_set_viewport(game.h,canvas.width,canvas.height)
     const dt=Math.max(0,Math.min(0.1,(now-last)/1000))
     last=now
     game.tick(dt)
     show(game)
     synth.update(game)
-    if (!gl.isContextLost()) draw(game)
+    draw(game)
     requestAnimationFrame(frame)
   }
   requestAnimationFrame(frame)
