@@ -19,7 +19,7 @@ public final class GameRenderer implements GLSurfaceView.Renderer {
         void onHudUpdate(NativeBridge.HudSnapshot hud);
     }
 
-    private static final int MAX_TRIS = 4096;
+    private static final int MAX_TRIS = 8192;
     private static final int MAX_AUDIO = 64;
     private static final int FLOATS_PER_VERT = 6; // x, y, r, g, b, a
     private static final int STRIDE_BYTES = FLOATS_PER_VERT * 4;
@@ -98,7 +98,7 @@ public final class GameRenderer implements GLSurfaceView.Renderer {
 
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-        GLES30.glClearColor(0.055f, 0.071f, 0.125f, 1.0f);
+        GLES30.glClearColor(0.12f, 0.60f, 1.0f, 1.0f);
         GLES30.glDisable(GLES30.GL_DEPTH_TEST);
         GLES30.glDisable(GLES30.GL_CULL_FACE);
         GLES30.glEnable(GLES30.GL_BLEND);

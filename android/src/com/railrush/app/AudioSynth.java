@@ -14,8 +14,9 @@ import java.util.concurrent.Executors;
  */
 public final class AudioSynth {
     private static final int SAMPLE_RATE = 22050;
-    private static final int MAX_VOICES = 8;
+    private static final int MAX_VOICES = 12;
     private static final int CHUNK_FRAMES = 512;
+    private static final float TWO_PI = 6.2831853f;
 
     // Pentatonic ascending pitch ratios for coin combo sequences
     private static final float[] PENTATONIC = {
@@ -25,10 +26,12 @@ public final class AudioSynth {
 
     private static final class Voice {
         boolean active;
-        int waveType; // 0=sine, 1=triangle, 2=square, 3=noise
+        int waveType; // 0=sine, 1=triangle, 2=square, 3=noise, 4=marimba/bell, 5=referee whistle
         float freqStart;
         float freqEnd;
         float phase;
+        float phase2;
+        float lfoPhase;
         float volume;
         float pan;
         int sampleIndex;
@@ -82,10 +85,10 @@ public final class AudioSynth {
                 break;
             case NativeBridge.SFX_COIN: {
                 int idx = Math.max(0, Math.min(PENTATONIC.length - 1, pitchStep));
-                wave = 0;
-                f0 = 784f * PENTATONIC[idx];
-                f1 = f0 * 1.18f;
-                durSec = 0.085f;
+                wave = 4; // Crisp bright marimba/bell chime
+                f0 = 880f * PENTATONIC[idx];
+                f1 = f0 * 1.015f;
+                durSec = 0.135f;
                 break;
             }
             case NativeBridge.SFX_POWER_UP:
@@ -101,7 +104,15 @@ public final class AudioSynth {
                 wave = 3; f0 = 520f; f1 = 90f; durSec = 0.20f;
                 break;
             case NativeBridge.SFX_STUMBLE:
-                wave = 2; f0 = 210f; f1 = 110f; durSec = 0.14f;
+                if (pitchStep == 2) {
+                    // Iconic Guard Referee Whistle blast at run start (~2900 Hz dual-tone, 32 Hz pea-trill)
+                    wave = 5; f0 = 2860f; f1 = 2940f; durSec = 0.44f;
+                    vol = Math.min(1.0f, vol * 1.15f);
+                } else {
+                    // Snappy Guard Whistle + subtle stumble thud
+                    spawnVoice(1, 200f, 95f, 0.11f, vol * 0.28f, clampedPan);
+                    wave = 5; f0 = 2780f; f1 = 2910f; durSec = 0.28f;
+                }
                 break;
             case NativeBridge.SFX_CRASH:
                 wave = 3; f0 = 260f; f1 = 55f; durSec = 0.28f;
@@ -132,6 +143,10 @@ public final class AudioSynth {
                 break;
         }
 
+        spawnVoice(wave, f0, f1, durSec, vol * 0.35f, clampedPan);
+    }
+
+    private void spawnVoice(int wave, float f0, float f1, float durSec, float gain, float clampedPan) {
         synchronized (voiceLock) {
             Voice slot = voices[0];
             for (int i = 0; i < MAX_VOICES; i++) {
@@ -148,7 +163,9 @@ public final class AudioSynth {
             slot.freqStart = f0;
             slot.freqEnd = f1;
             slot.phase = 0f;
-            slot.volume = vol * 0.35f;
+            slot.phase2 = 0f;
+            slot.lfoPhase = 0f;
+            slot.volume = gain;
             slot.pan = clampedPan;
             slot.sampleIndex = 0;
             slot.totalSamples = Math.max(64, (int) (durSec * SAMPLE_RATE));
@@ -205,25 +222,67 @@ public final class AudioSynth {
                             anyActive = true;
 
                             float t = (float) voice.sampleIndex / (float) voice.totalSamples;
-                            float env = (t < 0.08f) ? (t / 0.08f) : (1.0f - (t - 0.08f) / 0.92f);
-                            if (env < 0f) env = 0f;
-
                             float freq = voice.freqStart + (voice.freqEnd - voice.freqStart) * t;
-                            voice.phase += freq / (float) SAMPLE_RATE;
-                            if (voice.phase >= 1.0f) voice.phase -= 1.0f;
-
+                            float env;
                             float sample;
-                            if (voice.waveType == 0) {
-                                sample = (float) Math.sin(voice.phase * 6.2831853f);
-                            } else if (voice.waveType == 1) {
-                                sample = 4.0f * Math.abs(voice.phase - 0.5f) - 1.0f;
-                            } else if (voice.waveType == 2) {
-                                sample = voice.phase < 0.5f ? 0.7f : -0.7f;
-                            } else {
+
+                            if (voice.waveType == 4) {
+                                // Bright marimba / bell chime: crisp 4ms attack + exponential decay + shimmering harmonics
+                                float attack = (t < 0.03f) ? (t / 0.03f) : 1.0f;
+                                env = attack * (float) Math.exp(-t * 5.2);
+                                voice.phase += freq / (float) SAMPLE_RATE;
+                                if (voice.phase >= 1.0f) voice.phase -= 1.0f;
+                                voice.phase2 += (freq * 2.0f) / (float) SAMPLE_RATE;
+                                if (voice.phase2 >= 1.0f) voice.phase2 -= 1.0f;
+                                float fund = (float) Math.sin(voice.phase * TWO_PI);
+                                float harm2 = (float) Math.sin(voice.phase2 * TWO_PI) * (float) Math.exp(-t * 9.0);
+                                float harm3 = (float) Math.sin(voice.phase * 3.0f * TWO_PI) * (float) Math.exp(-t * 14.0);
+                                sample = fund * 0.68f + harm2 * 0.24f + harm3 * 0.14f;
+                            } else if (voice.waveType == 5) {
+                                // Realistic Guard Referee Whistle: ~2900 Hz dual-tone with 32 Hz pea-trill + air breath
+                                float attack = (t < 0.04f) ? (t / 0.04f) : 1.0f;
+                                float release = (t > 0.84f) ? ((1.0f - t) / 0.16f) : 1.0f;
+                                env = attack * Math.max(0f, release);
+
+                                voice.lfoPhase += 32.0f / (float) SAMPLE_RATE;
+                                if (voice.lfoPhase >= 1.0f) voice.lfoPhase -= 1.0f;
+                                float trillWave = (float) Math.sin(voice.lfoPhase * TWO_PI);
+                                float trillAmp = 0.66f + 0.34f * trillWave;
+                                float f1Mod = freq + trillWave * 72.0f;
+                                float f2Mod = freq * 1.076f - trillWave * 54.0f;
+
+                                voice.phase += f1Mod / (float) SAMPLE_RATE;
+                                if (voice.phase >= 1.0f) voice.phase -= 1.0f;
+                                voice.phase2 += f2Mod / (float) SAMPLE_RATE;
+                                if (voice.phase2 >= 1.0f) voice.phase2 -= 1.0f;
+
                                 noiseSeed ^= (noiseSeed << 13);
                                 noiseSeed ^= (noiseSeed >>> 17);
                                 noiseSeed ^= (noiseSeed << 5);
-                                sample = ((noiseSeed & 0xFFFF) / 32768.0f) - 1.0f;
+                                float breath = (((noiseSeed & 0xFFFF) / 32768.0f) - 1.0f) * 0.10f;
+
+                                float tone1 = (float) Math.sin(voice.phase * TWO_PI);
+                                float tone2 = (float) Math.sin(voice.phase2 * TWO_PI);
+                                sample = (tone1 * 0.56f + tone2 * 0.34f + breath) * trillAmp;
+                            } else {
+                                env = (t < 0.08f) ? (t / 0.08f) : (1.0f - (t - 0.08f) / 0.92f);
+                                if (env < 0f) env = 0f;
+
+                                voice.phase += freq / (float) SAMPLE_RATE;
+                                if (voice.phase >= 1.0f) voice.phase -= 1.0f;
+
+                                if (voice.waveType == 0) {
+                                    sample = (float) Math.sin(voice.phase * TWO_PI);
+                                } else if (voice.waveType == 1) {
+                                    sample = 4.0f * Math.abs(voice.phase - 0.5f) - 1.0f;
+                                } else if (voice.waveType == 2) {
+                                    sample = voice.phase < 0.5f ? 0.7f : -0.7f;
+                                } else {
+                                    noiseSeed ^= (noiseSeed << 13);
+                                    noiseSeed ^= (noiseSeed >>> 17);
+                                    noiseSeed ^= (noiseSeed << 5);
+                                    sample = ((noiseSeed & 0xFFFF) / 32768.0f) - 1.0f;
+                                }
                             }
 
                             float amp = sample * env * voice.volume;

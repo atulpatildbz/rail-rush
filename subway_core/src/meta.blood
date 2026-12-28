@@ -253,7 +253,7 @@ priv fn open_box(mut g: Game) {
 // ---------------------------------------------------------------------------
 
 pub fn district_name(id: u32) -> str {
-    if id == 0u32 { "Frostlight Yard" }
+    if id == 0u32 { "Sunny Yard" }
     else if id == 1u32 { "Starfall Junction" }
     else if id == 2u32 { "Ember Foundry" }
     else if id == 3u32 { "Overgrowth Line" }

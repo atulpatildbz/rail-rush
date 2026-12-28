@@ -1,32 +1,74 @@
 namespace subway_core
 
+// Rail Rush's own look: sunlit coastal tram lines, two-tone trams with scalloped liveries, and a
+// hand-inked cast (a map courier, a lanky line inspector and the inspector's pelican).
+
+priv const MAX_TRIS: u64 = 6500
+// Painting runs far to near, so each nearer group keeps a reserve the farther ones cannot use.
+priv const COURIER_TRIS: u64 = 1200
+priv const CHASER_TRIS: u64 = 780
+priv const NEAR_TRIS: u64 = 900
+priv const NEAR_RANGE: f32 = 260.0f32
+priv const SCENERY_TRIS: u64 = 3400
+// Long bodies are cut on this world grid. Slices make them follow the curved track and let the
+// painter order neighbouring lanes slice by slice.
+priv const SLOT: f32 = 24.0f32
+priv const SWOOP_TIME: f32 = 0.45f32
+priv const INK: u32 = 0xff2a1e3d
+
 @derive(Copy)
 priv struct Palette {
     fog: u32
     start: f32
     end: f32
-    lamp: u32
-    bush: u32
     zenith: u32
-    glow: u32
-    bed: u32
+    sky: u32
+    sun: u32
+    ground: u32
+    ballast: u32
+    sleeper: u32
     rail: u32
     wall: u32
+    trim: u32
+    leaf: u32
+    leaf_lit: u32
+    fruit: u32
+    roof: u32
+    window: u32
+    lamp: u32
 }
 
 priv fn palette(id: u32) -> Palette {
     if id == 1 {
-        Palette { fog: 0xff864efb, start: 600.0, end: 900.0, lamp: 0xfffff2d7, bush: 0xff00a0f6, zenith: 0xff120934, glow: 0xffed4ceb, bed: 0xff392060, rail: 0xff32fffa, wall: 0xff3d2273 }
+        Palette { fog: 0xffe2b6ff, start: 380.0, end: 840.0, zenith: 0xff3b2bb8, sky: 0xffa05cf5, sun: 0xfffff0b8, ground: 0xff9a7fe0, ballast: 0xff5b469f, sleeper: 0xff35276b, rail: 0xffd6fbff, wall: 0xff7552d6, trim: 0xff7ff5ee, leaf: 0xff2cb9b0, leaf_lit: 0xff8cf7dc, fruit: 0xffffe45c, roof: 0xff4330a0, window: 0xfffff09a, lamp: 0xff8dfff4 }
     } else if id == 2 {
-        Palette { fog: 0xffc04c23, start: 550.0, end: 784.0, lamp: 0xfff3de8d, bush: 0xffffc764, zenith: 0xff351135, glow: 0xffffaf48, bed: 0xff693440, rail: 0xffffd55a, wall: 0xff57283b }
+        Palette { fog: 0xffffd59a, start: 380.0, end: 830.0, zenith: 0xffd9482f, sky: 0xffff9147, sun: 0xfffff3b0, ground: 0xffd98a58, ballast: 0xff7d4a44, sleeper: 0xff4a2a30, rail: 0xffffe6b5, wall: 0xffa8453a, trim: 0xffffc24a, leaf: 0xffd99a21, leaf_lit: 0xffffdc62, fruit: 0xffff5a2e, roof: 0xff6a3040, window: 0xffffe27a, lamp: 0xffffc93d }
     } else if id == 3 {
-        Palette { fog: 0xff81b9c0, start: 550.0, end: 784.0, lamp: 0xffffffff, bush: 0xff14a565, zenith: 0xff06899f, glow: 0xffd1ffcd, bed: 0xff387779, rail: 0xffcdfff3, wall: 0xff156465 }
+        Palette { fog: 0xffe6ffd8, start: 380.0, end: 830.0, zenith: 0xff0fa58d, sky: 0xff7be3b4, sun: 0xfffffbd0, ground: 0xff8fc46a, ballast: 0xff6c7d58, sleeper: 0xff4b4a33, rail: 0xffe9fff2, wall: 0xff4f9a6c, trim: 0xffe4f7b0, leaf: 0xff1d9c4b, leaf_lit: 0xff8fe85a, fruit: 0xffff7fb4, roof: 0xff2f7f68, window: 0xffd6fff0, lamp: 0xfffff09a }
     } else if id == 4 {
-        Palette { fog: 0xff002e7f, start: 520.0, end: 750.0, lamp: 0xffffffff, bush: 0xff22765b, zenith: 0xff080e40, glow: 0xff478cf0, bed: 0xff87abdf, rail: 0xffffffff, wall: 0xff1c4077 }
+        Palette { fog: 0xffe4f4ff, start: 380.0, end: 830.0, zenith: 0xff1557d0, sky: 0xff6cb4ff, sun: 0xffffffff, ground: 0xffd5e6fa, ballast: 0xff7f98c4, sleeper: 0xff3d5284, rail: 0xffffffff, wall: 0xff4f82d8, trim: 0xffffffff, leaf: 0xff2b8f8a, leaf_lit: 0xffd9fbff, fruit: 0xffff6f61, roof: 0xfff3faff, window: 0xffffdf86, lamp: 0xffffe08a }
     } else if id == 5 {
-        Palette { fog: 0xff998bdb, start: 428.0, end: 784.0, lamp: 0xffffc896, bush: 0xff5d8554, zenith: 0xff483998, glow: 0xffffb9ab, bed: 0xffc8c4f4, rail: 0xfffff5dc, wall: 0xff56497e }
+        Palette { fog: 0xffffd9c9, start: 380.0, end: 830.0, zenith: 0xff6d5fd2, sky: 0xfff59ab4, sun: 0xffffe59a, ground: 0xffd9a9b4, ballast: 0xff8a6b8e, sleeper: 0xff55406a, rail: 0xfffff1da, wall: 0xff9a5f9c, trim: 0xffffd98a, leaf: 0xff5f9f62, leaf_lit: 0xffd4e47a, fruit: 0xffffa53d, roof: 0xff6b4a90, window: 0xffffe48a, lamp: 0xffffc36b }
     } else {
-        Palette { fog: 0xff363593, start: 428.0, end: 784.0, lamp: 0xffffffff, bush: 0xffd2e1f1, zenith: 0xff08174c, glow: 0xff4acffa, bed: 0xff92b9ed, rail: 0xffe3ffff, wall: 0xff28428c }
+        Palette { fog: 0xfffff0d6, start: 420.0, end: 850.0, zenith: 0xff10a0d8, sky: 0xff6fdce6, sun: 0xfffff6c4, ground: 0xfff0cf97, ballast: 0xffb39a8c, sleeper: 0xff76524c, rail: 0xfff4f7f5, wall: 0xfffff4e0, trim: 0xff1f8fb8, leaf: 0xff2fa564, leaf_lit: 0xffa9e35c, fruit: 0xffff9422, roof: 0xffe0683f, window: 0xff2f7fa8, lamp: 0xffffd75e }
+    }
+}
+
+// House fronts repeat over four plaster colors per district.
+priv fn plaster(city: u32, index: u32) -> u32 {
+    let k = index % 4
+    if city == 0 {
+        if k == 0 { 0xfffff3dc } else if k == 1 { 0xffffc48f } else if k == 2 { 0xffa9e2cf } else { 0xffffdf7d }
+    } else if city == 1 {
+        if k == 0 { 0xff8f6cf0 } else if k == 1 { 0xff5f7cf2 } else if k == 2 { 0xffd987f0 } else { 0xff5cc3e6 }
+    } else if city == 2 {
+        if k == 0 { 0xffd2694a } else if k == 1 { 0xffe79a55 } else if k == 2 { 0xffb5504f } else { 0xfff0b978 }
+    } else if city == 3 {
+        if k == 0 { 0xffe9f3cf } else if k == 1 { 0xff9ed8a4 } else if k == 2 { 0xffd2e08a } else { 0xff7cc4b0 }
+    } else if city == 4 {
+        if k == 0 { 0xff86b6f5 } else if k == 1 { 0xffc9e0ff } else if k == 2 { 0xff6f93e0 } else { 0xffa8dcee }
+    } else {
+        if k == 0 { 0xfff3c0a8 } else if k == 1 { 0xffc79ad2 } else if k == 2 { 0xffffdcae } else { 0xffe58d9a }
     }
 }
 
@@ -39,8 +81,11 @@ priv struct Scene {
     time: f32
     home: bool
     lava: bool
+    siding: bool
     batch: Vec<RenderTri>
-    limit: u64 = 3500
+    // Shrinks obstacle detail ranges when a crowded frame leaves little room.
+    detail: f32 = 1.0
+    limit: u64 = SCENERY_TRIS
 }
 
 priv fn submit(mut s: Scene, a: Vec3, b: Vec3, c: Vec3, ca: u32, cb: u32, cc: u32) {
@@ -49,6 +94,9 @@ priv fn submit(mut s: Scene, a: Vec3, b: Vec3, c: Vec3, ca: u32, cb: u32, cc: u3
     if a.y < 0.0 && b.y < 0.0 && c.y < 0.0 { return }
     if a.x > s.w && b.x > s.w && c.x > s.w { return }
     if a.y > s.h && b.y > s.h && c.y > s.h { return }
+    // Slivers and collapsed corners cover no pixels.
+    let area = (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)
+    if std.f32.abs(area) < 0.12 { return }
     s.batch.push(RenderTri {
         ax: a.x, ay: a.y, bx: b.x, by: b.y, cx: c.x, cy: c.y
         color_a: ca, color_b: cb, color_c: cc, flags: TRI_SHARP_ALL
@@ -65,29 +113,72 @@ priv fn fogged(s: Scene, color: u32, d: f32) -> u32 {
     lerp_argb(color, (s.colors.fog & 0xffffff) | (color & 0xff000000), t)
 }
 
-priv fn facet(mut s: Scene, a: Vec3, b: Vec3, c: Vec3, color: u32) {
-    let p = project_rail(s.cam, a)
-    let q = project_rail(s.cam, b)
-    let r = project_rail(s.cam, c)
-    let u = fogged(s, color, p.z)
-    let v = fogged(s, color, q.z)
-    let w = fogged(s, color, r.z)
-    submit(mut s, p, q, r, u, v, w)
+// Triangle fan built while a polygon is walked around the near plane.
+@derive(Copy)
+priv struct Fan {
+    count: u32 = 0
+    first: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    last: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    first_color: u32 = 0
+    last_color: u32 = 0
 }
+
+priv fn fan_out(mut s: Scene, mut f: Fan, p: RailPoint, color: u32) {
+    let at = rail_screen(s.cam, p)
+    let tint = fogged(s, color, p.fog)
+    if f.count == 0 {
+        f.first = at
+        f.first_color = tint
+    } else if f.count >= 2 {
+        submit(mut s, f.first, f.last, at, f.first_color, f.last_color, tint)
+    }
+    f.last = at
+    f.last_color = tint
+    f.count += 1
+}
+
+priv fn clip_edge(mut s: Scene, mut f: Fan, a: RailPoint, b: RailPoint, ca: u32, cb: u32) {
+    let inside = b.depth >= NEAR_DEPTH
+    if (a.depth >= NEAR_DEPTH) != inside {
+        let t = near_cut(a, b)
+        fan_out(mut s, mut f, mix_rail(a, b, t), lerp_argb(ca, cb, t))
+    }
+    if inside { fan_out(mut s, mut f, b, cb) }
+}
+
+priv fn facet3(mut s: Scene, a: Vec3, b: Vec3, c: Vec3, ca: u32, cb: u32, cc: u32) {
+    let p = rail_view(s.cam, a)
+    let q = rail_view(s.cam, b)
+    let r = rail_view(s.cam, c)
+    let f = Fan {}
+    clip_edge(mut s, mut f, r, p, cc, ca)
+    clip_edge(mut s, mut f, p, q, ca, cb)
+    clip_edge(mut s, mut f, q, r, cb, cc)
+}
+
+priv fn quad4(mut s: Scene, a: Vec3, b: Vec3, c: Vec3, d: Vec3, ca: u32, cb: u32, cc: u32, cd: u32) {
+    let p = rail_view(s.cam, a)
+    let q = rail_view(s.cam, b)
+    let r = rail_view(s.cam, c)
+    let t = rail_view(s.cam, d)
+    let f = Fan {}
+    clip_edge(mut s, mut f, t, p, cd, ca)
+    clip_edge(mut s, mut f, p, q, ca, cb)
+    clip_edge(mut s, mut f, q, r, cb, cc)
+    clip_edge(mut s, mut f, r, t, cc, cd)
+}
+
+priv fn facet(mut s: Scene, a: Vec3, b: Vec3, c: Vec3, color: u32) { facet3(mut s,a,b,c,color,color,color) }
 
 priv fn quad(mut s: Scene, a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: u32) {
-    let p = project_rail(s.cam, a)
-    let q = project_rail(s.cam, b)
-    let r = project_rail(s.cam, c)
-    let t = project_rail(s.cam, d)
-    let u = fogged(s, color, p.z)
-    let v = fogged(s, color, q.z)
-    let w = fogged(s, color, r.z)
-    let k = fogged(s, color, t.z)
-    submit(mut s, p, q, r, u, v, w)
-    submit(mut s, p, r, t, u, w, k)
+    quad4(mut s,a,b,c,d,color,color,color,color)
 }
 
+priv fn lit(color: u32, t: f32) -> u32 { lerp_argb(color, (color & 0xff000000) | 0xfff6dc, t) }
+
+priv fn dim(color: u32, t: f32) -> u32 { lerp_argb(color, (color & 0xff000000) | 0x3b2a63, t) }
+
+// Camera-facing rectangle, a little lighter at the top.
 priv fn panel(mut s: Scene, x: f32, y: f32, z: f32, w: f32, h: f32, color: u32) {
     let l = x - w * 0.5
     let r = x + w * 0.5
@@ -104,58 +195,107 @@ priv fn flank(mut s: Scene, x: f32, y: f32, z: f32, h: f32, end: f32, color: u32
     quad(mut s, v3(x,y,z), v3(x,y+h,z), v3(x,y+h,end), v3(x,y,end), color)
 }
 
-// Top, camera-facing side and nose, in painter order. Width is centered on x.
 priv fn block(mut s: Scene, x: f32, y: f32, z: f32, w: f32, h: f32, depth: f32, color: u32) {
     let end = z + depth
-    if end <= s.cam.eye.z + 1.0 { return }
-    let front = std.num.max(z, s.cam.eye.z + 1.0)
-    let side = if x < s.cam.eye.x { x + w*0.5 } else { x - w*0.5 }
-    let shade = if x < s.cam.eye.x { 0.31f32 } else { 0.18f32 }
-    if s.cam.eye.y > y+h {
-        floor_strip(mut s, x, y+h, front, w, end, lerp_argb(color, 0xffedffff, 0.32))
-    } else if s.cam.eye.y < y {
-        floor_strip(mut s, x, y, front, w, end, lerp_argb(color, 0xff110633, 0.48))
-    }
+    if end <= s.cam.eye.z { return }
+    let left = x > s.cam.eye.x
+    let side = if left { x - w*0.5 } else { x + w*0.5 }
+    if s.cam.eye.y > y+h { floor_strip(mut s, x, y+h, z, w, end, lit(color, 0.38)) }
+    else if s.cam.eye.y < y { floor_strip(mut s, x, y, z, w, end, dim(color, 0.42)) }
     if std.f32.abs(x - s.cam.eye.x) > w*0.5 {
-        flank(mut s, side, y, front, h, end, lerp_argb(color, 0xff130f40, shade))
+        // The sun stands to the left, so faces on that side stay warm.
+        flank(mut s, side, y, z, h, end, if left { lit(color, 0.08) } else { dim(color, 0.2) })
     }
-    if z >= front { panel(mut s, x,y,z,w,h,color) }
+    let foot = dim(color, 0.1)
+    let l = x - w*0.5
+    let r = x + w*0.5
+    quad4(mut s, v3(l,y,z), v3(r,y,z), v3(r,y+h,z), v3(l,y+h,z), foot, foot, color, color)
+}
+
+// Soft round foliage, cloud or steam: bright toward the sun, shaded below.
+priv fn puff(mut s: Scene, x: f32, y: f32, z: f32, r: f32, color: u32, bright: u32, shade: u32) {
+    let hub = v3(x-r*0.24,y+r*0.32,z-r*0.4)
+    let b = v3(x+r,y,z)
+    let cb = color
+    for j in 1..=9 {
+        let t = j.to_f32()*0.6981317
+        let up = std.f32.sin(t)
+        let c = v3(x+r*std.f32.cos(t),y+r*up,z)
+        let cc = if up > 0.0 { lerp_argb(color,bright,up*0.6) } else { lerp_argb(color,shade,-up) }
+        facet3(mut s,hub,b,c,bright,cb,cc)
+        b = c
+        cb = cc
+    }
+}
+
+priv fn ease(t: f32) -> f32 {
+    let k = 1.0f32-std.num.clamp(t,0.0f32,1.0f32)
+    1.0f32-k*k*k
+}
+
+priv fn mix_f(a: f32, b: f32, t: f32) -> f32 { a+(b-a)*t }
+
+// 0 on the menus, 1 in the chase, and eased between them while a run is entered.
+priv fn chase_blend(g: Game) -> f32 {
+    if g.screen == SCREEN_HOME || g.screen >= SCREEN_SHOP { 0.0f32 }
+    else if g.screen == SCREEN_ENTER_RUN { ease(1.0f32-g.enter_run_t/SWOOP_TIME) }
+    else { 1.0f32 }
+}
+
+priv fn camera_for(g: Game) -> RailCamera {
+    let w = g.viewport_w
+    let h = g.viewport_h
+    let u = chase_blend(g)
+    let sway = std.f32.sin(g.menu_time*0.42)
+    let tall = std.num.clamp(h/std.num.max(w,1.0),0.6f32,2.0f32)
+    // Hero shot: low, off to the left, with the courier turned toward the lens.
+    let hero = v3(-7.5+1.2*sway,6.6+0.3*std.f32.sin(g.menu_time*0.6),-21.0)
+    let hero_yaw = std.f32.atan2(-hero.x,-hero.z)
+    let rush = std.num.clamp((g.speed-START_SPEED)/(MAX_SPEED-START_SPEED),0.0f32,1.6f32)
+    let back = if g.motor_state == .Dead { 5.0f32 } else { 0.0f32 }
+    let chase = v3(g.cam_x,g.cam_y-6.5,g.cam_z+4.0-back)
+    let eye = v3(mix_f(hero.x,chase.x,u),mix_f(hero.y,chase.y,u),mix_f(hero.z,chase.z,u))
+    let yaw = mix_f(hero_yaw,0.0,u)
+    let pitch = mix_f(0.03,0.36,u)
+    let hero_f = std.num.min(h*0.86,w*1.55)
+    let run_f = std.num.min(h*0.68,w*1.24)*(1.0f32-0.07*rush)
+    let f = mix_f(hero_f,run_f,u)
+    let hero_y = h*(if tall > 1.2 { 0.50f32 } else { 0.47f32 })
+    // Keep the courier's feet at a fixed height on every aspect ratio.
+    let run_y = h*0.80-f*0.44
+    let bank = std.num.clamp((g.x*CAM_LATERAL_FACTOR-g.cam_x)*0.0065,-0.06f32,0.06f32)*u
+    let jolt = g.shake_t*h*0.035
+    let clock = g.elapsed_run_time.to_f32()
+    RailCamera {
+        eye: eye, bend_x: g.bend_x*mix_f(0.35,1.0,u), bend_y: g.bend_y*mix_f(0.5,1.0,u), focus: f
+        center_x: w*0.5+jolt*std.f32.sin(87.0*clock), center_y: mix_f(hero_y,run_y,u)+jolt*0.5*std.f32.cos(71.0*clock)
+        pitch_sin: std.f32.sin(pitch), pitch_cos: std.f32.cos(pitch)
+        yaw_sin: std.f32.sin(yaw), yaw_cos: std.f32.cos(yaw)
+        roll_sin: std.f32.sin(bank), roll_cos: std.f32.cos(bank)
+    }
 }
 
 pub fn render_frame(mut g: Game) {
     let home = g.screen == SCREEN_HOME || g.screen >= SCREEN_SHOP
-    let w = g.viewport_w
-    let h = g.viewport_h
-    let t = if home { g.menu_time } else { g.elapsed_run_time.to_f32() }
-    let orbit = 0.038f32 + 0.054f32 * std.f32.sin(t * 0.42)
-    let pullback = if g.motor_state == .Dead { g.chaser_dist*0.85 }
-        else if g.screen == SCREEN_ENTER_RUN { g.enter_run_t*15.0 }
-        else { 0.0f32 }
-    let eye = if home { v3(-20.0*orbit, 6.1+0.25*std.f32.sin(t), -20.0) }
-        else { v3(g.cam_x,g.cam_y,g.cam_z-pullback) }
-    let yaw = if home { orbit } else { 0.0f32 }
-    let pitch = if home { 0.0f32 } else { 0.38f32 }
-    let f = if home { h*0.72 } else { std.num.min(h*0.7413, w*1.03) }
-    let cy = if home { h*0.465 } else { h*0.81 - f*0.435 }
-    let camera = RailCamera {
-        eye: eye, bend_x: g.bend_x, bend_y: g.bend_y, focus: f
-        center_x: w*0.5 + g.shake_t*std.f32.sin(87.0*t)*h*0.035, center_y: cy
-        pitch_sin: std.f32.sin(pitch), pitch_cos: std.f32.cos(pitch)
-        yaw_sin: std.f32.sin(yaw), yaw_cos: std.f32.cos(yaw)
-    }
     g.tris.clear()
     let s = Scene {
-        cam: camera, city: g.profile.selected_city, colors: palette(g.profile.selected_city)
+        cam: camera_for(g), city: g.profile.selected_city, colors: palette(g.profile.selected_city)
         lava: g.profile.selected_mode == MODE_FLOOR_IS_LAVA || g.profile.selected_city == CITY_FLOOR_IS_LAVA
-        w: w, h: h, time: t, home: home, batch: std.mem.take(mut g.tris)
+        siding: home || (g.elapsed_run_time < 5.0 && g.z < 900.0)
+        w: g.viewport_w, h: g.viewport_h, home: home
+        time: if home { g.menu_time } else { g.elapsed_run_time.to_f32() }
+        batch: std.mem.take(mut g.tris)
     }
     sky(mut s)
     track(mut s)
-    s.limit = 3000
-    if !home { objects(mut s,g) }
-    cast_and_fx(mut s,g)
+    action(mut s,g)
+    overlays(mut s,g)
     g.tris = std.mem.take(mut s.batch)
 }
+
+// ---------------------------------------------------------------------------
+// Sky
+// ---------------------------------------------------------------------------
 
 priv fn screen_band(mut s: Scene, y: f32, end: f32, a: u32, b: u32) {
     let w = s.w
@@ -165,11 +305,37 @@ priv fn screen_band(mut s: Scene, y: f32, end: f32, a: u32, b: u32) {
 priv fn glow_disk(mut s: Scene,x: f32,y: f32,r: f32,center: u32,rim: u32) {
     let a = v3(x,y,0.0)
     let b = v3(x+r,y,0.0)
-    for i in 1..=24 {
-        let phase = i.to_f32()*0.2617994
+    let sides = if r > s.h*0.09 { 24u32 } else { 11 }
+    let turn = 6.2831855/sides.to_f32()
+    for i in 1u32..=sides {
+        let phase = i.to_f32()*turn
         let c = v3(x+r*std.f32.cos(phase),y+r*std.f32.sin(phase),0.0)
         submit(mut s,a,b,c,center,rim,rim)
         b = c
+    }
+}
+
+// Highest pixel row the curved ground reaches.
+priv fn horizon_y(s: Scene) -> f32 {
+    let best = s.h
+    for i in 1..=9 {
+        let p = project_rail(s.cam,v3(s.cam.eye.x,0.0,s.cam.eye.z+i.to_f32()*100.0))
+        best = std.num.min(best,p.y)
+    }
+    std.num.clamp(best,s.h*0.08,s.h*0.75)
+}
+
+priv fn cloud(mut s: Scene, x: f32, y: f32, r: f32, color: u32) {
+    let under = lerp_argb(color,s.colors.sky,0.45)
+    let lobes = [-1.5f32,-0.7f32,0.2f32,1.0f32,1.7f32]
+    let sizes = [0.55f32,0.85f32,1.1f32,0.8f32,0.5f32]
+    for i in 0..5 {
+        let q = sizes[i]*r
+        glow_disk(mut s,x+lobes[i]*r,y-q*0.35,q,color,under)
+    }
+    for i in 1..4 {
+        let q = sizes[i]*r*0.72
+        glow_disk(mut s,x+(lobes[i]-0.1)*r,y-q*0.75,q,0xffffffff,color)
     }
 }
 
@@ -177,231 +343,572 @@ priv fn sky(mut s: Scene) {
     let w = s.w
     let h = s.h
     let p = s.colors
-    let horizon = std.num.max(0.22f32*h,s.cam.center_y-s.cam.focus*0.28)
-    let edge = if s.home { h*0.52 } else { horizon }
-    let mid = lerp_argb(p.zenith,p.glow,0.48)
-    screen_band(mut s,0.0,edge*0.6,p.zenith,mid)
-    screen_band(mut s,edge*0.6,edge*0.83,mid,p.glow)
-    screen_band(mut s,edge*0.83,edge,p.glow,p.fog)
-    screen_band(mut s,edge,h,p.fog,p.bed)
-    if s.city == 0 {
-        for j in 0..2 {
-            let k = j.to_f32()
-            let a = v3(0.0,0.0,0.0)
-            let b = a
-            for i in 0..=28 {
-                let u = i.to_f32()/28.0
-                let t = s.time*0.32 + 4.0*k
-                let y = edge*(0.42+0.12*std.f32.sin(9.0*u+t)+0.06*std.f32.sin(13.0*u+t)+0.18*k)
-                let c = v3(w*u,y-edge*(0.28+0.1*std.f32.cos(25.0*u+t)),0.0)
-                let d = v3(w*u,y,0.0)
-                let tint = if j == 0 { 0xba39ffcd } else { 0x865ce6ff }
-                if i > 0 { strip(mut s,a,c,d,b,0x001ccfb8,tint) }
-                a = c
-                b = d
-            }
+    let edge = horizon_y(s)+h*0.012
+    screen_band(mut s,0.0,edge*0.55,p.zenith,p.sky)
+    screen_band(mut s,edge*0.55,edge,p.sky,p.fog)
+    screen_band(mut s,edge,h,p.fog,p.ground)
+    let unit = std.num.min(h*0.05,w*0.085)
+    let sun = v3(w*0.2,edge*0.34,0.0)
+    glow_disk(mut s,sun.x,sun.y,unit*4.2,(p.sun & 0xffffff) | 0x90000000,p.sun & 0xffffff)
+    // Sun rays turn slowly behind the disc.
+    for i in 0..12 {
+        let a = i.to_f32()*0.5235988+s.time*0.05
+        let reach = unit*(if i%2 == 0 { 2.5f32 } else { 1.95 })
+        let b = a+0.1
+        let c = a-0.1
+        submit(mut s,
+            v3(sun.x+reach*std.f32.cos(a),sun.y+reach*std.f32.sin(a),0.0),
+            v3(sun.x+unit*1.2*std.f32.cos(b),sun.y+unit*1.2*std.f32.sin(b),0.0),
+            v3(sun.x+unit*1.2*std.f32.cos(c),sun.y+unit*1.2*std.f32.sin(c),0.0),
+            0x30ffffff,(p.sun & 0xffffff) | 0xd0000000,(p.sun & 0xffffff) | 0xd0000000)
+    }
+    glow_disk(mut s,sun.x,sun.y,unit,0xffffffff,p.sun)
+    if s.city == 1 || s.city == 4 || s.city == 2 {
+        // Stars, embers or snow glitter.
+        for i in 0..60 {
+            let x = ((i*307)%997).to_f32()*w*0.001
+            let y = ((i*173)%809).to_f32()*edge*0.001
+            let r = h*(0.0016+0.001*std.f32.sin(s.time*1.7+i.to_f32()))
+            let c = if s.city == 2 { 0xffffe07a } else { 0xffffffff }
+            submit(mut s,v3(x-r,y,0.0),v3(x,y-r*1.6,0.0),v3(x+r,y,0.0),c,c,c)
+            submit(mut s,v3(x-r,y,0.0),v3(x+r,y,0.0),v3(x,y+r*1.6,0.0),c,c,c)
         }
     }
-    let sun = if s.city == 2 || s.city == 5 { 0xffffd577 } else { 0xffceffff }
-    let radius = std.num.min(h*0.055,w*0.075)
-    glow_disk(mut s,w*0.78,edge*0.43,radius*2.5,0x99dfffff,0x00bcffff)
-    glow_disk(mut s,w*0.78,edge*0.43,radius,0xffffffff,sun)
-    for i in 0..70 {
-        let x = ((i*307)%997).to_f32()*w*0.001
-        let y = ((i*173)%809).to_f32()*edge*0.001
-        let r = h*(0.0012+0.0008*std.f32.sin(s.time*1.7+i.to_f32()))
-        if s.city == 3 || s.city == 5 {
-            if i%7 == 0 {
-                strip(mut s,v3(x,y,0.0),v3(x+0.08*w,y,0.0),v3(x+0.13*w,y+r*5.0,0.0),v3(x-0.04*w,y+r*5.0,0.0),0x79ffffff,0x26ffffff)
-            }
-        } else {
-            let color = if s.city == 2 { 0xffffc45a } else { 0xffeeffff }
-            submit(mut s,v3(x-r,y+r,0.0),v3(x+r,y+r,0.0),v3(x,y-r,0.0),color,color,color)
+    if s.city != 1 {
+        let tint = if s.city == 0 || s.city == 4 { 0xffffffff } else { lerp_argb(p.fog,0xffffffff,0.5) }
+        for i in 0..3 {
+            let k = i.to_f32()
+            let drift = 0.13+0.37*k+s.time*0.0035*(1.0+0.3*k)
+            let x = (drift-std.f32.floor(drift))*(w+unit*10.0)-unit*5.0
+            cloud(mut s,x,edge*(0.3+0.17*((i*3)%4).to_f32()),unit*(0.75+0.25*((i*2)%3).to_f32()),tint)
         }
+    }
+    // Two soft ridges of far hills and, on the coast, a line of sea in front of them.
+    let turn = s.cam.yaw_sin*w*0.9
+    for layer in 0..2 {
+        let k = layer.to_f32()
+        let tone = lerp_argb(lerp_argb(p.leaf,p.sky,0.7-0.2*k),p.fog,0.35)
+        let a = v3(0.0,edge,0.0)
+        for i in 0..=18 {
+            let u = i.to_f32()/18.0
+            let q = u*9.0+k*2.3+turn*0.01
+            let rise = h*(0.034-0.012*k)*(1.0+0.6*std.f32.sin(q)+0.35*std.f32.sin(q*2.3+1.0))
+            let b = v3(w*u,edge-std.num.max(0.0f32,rise),0.0)
+            if i > 0 { strip(mut s,a,b,v3(b.x,edge+h*0.01,0.0),v3(a.x,edge+h*0.01,0.0),tone,p.fog) }
+            a = b
+        }
+    }
+    if s.city == 0 { screen_band(mut s,edge-h*0.007,edge+h*0.012,0xff2fb4cf,0xff9fe8e4) }
+}
+
+// ---------------------------------------------------------------------------
+// Trackside
+// ---------------------------------------------------------------------------
+
+priv fn tree(mut s: Scene, x: f32, z: f32, size: f32, near: bool) {
+    let p = s.colors
+    let shade = dim(p.leaf,0.35)
+    block(mut s,x,0.0,z,1.5*size,9.0*size,1.5*size,0xff9a6040)
+    puff(mut s,x,12.5*size,z,6.4*size,p.leaf,p.leaf_lit,shade)
+    if !near { return }
+    puff(mut s,x-4.0*size,10.5*size,z-0.4,4.2*size,p.leaf,p.leaf_lit,shade)
+    puff(mut s,x+4.0*size,11.0*size,z-0.4,4.0*size,p.leaf,p.leaf_lit,shade)
+    for i in 0..5 {
+        let a = i.to_f32()*2.4
+        let q = v3(x+4.4*size*std.f32.cos(a),11.5*size+3.4*size*std.f32.sin(a),z-3.0)
+        let k = 0.95*size
+        quad4(mut s,v3(q.x-k,q.y,q.z),v3(q.x,q.y+k,q.z),v3(q.x+k,q.y,q.z),v3(q.x,q.y-k,q.z),lit(p.fruit,0.3),lit(p.fruit,0.6),p.fruit,dim(p.fruit,0.15))
     }
 }
 
-priv fn tower(mut s: Scene, side: f32, z: f32, index: u32) {
+// Striped canvas shade over a shop front, running along the track.
+priv fn awning(mut s: Scene, x: f32, side: f32, z: f32, length: f32, color: u32) {
+    let n = 6u32
+    let step = length/6.0
+    for i in 0..n {
+        let a = z+i.to_f32()*step
+        let c = if i%2 == 0 { color } else { 0xfffff8ea }
+        quad(mut s,v3(x,13.0,a),v3(x,13.0,a+step),v3(x-side*5.0,9.6,a+step),v3(x-side*5.0,9.6,a),c)
+        if a-s.cam.eye.z < 130.0 { facet(mut s,v3(x-side*5.0,9.6,a),v3(x-side*5.0,9.6,a+step),v3(x-side*5.0,8.0,a+step*0.5),dim(c,0.12)) }
+    }
+}
+
+priv fn house(mut s: Scene, side: f32, z: f32, index: u32) {
     let p = s.colors
-    let h = 36.0f32 + ((index*17)%71).to_f32()
-    let x = side*(41.0+((index*9)%17).to_f32())
-    let base = lerp_argb(p.wall,p.glow,(index%4).to_f32()*0.086)
-    let light = if s.city >= 4 || s.city == 2 { 0xffffc75e } else if index%2 == 0 { 0xff86faff } else { 0xffffac72 }
-    let cap = if s.city == 0 || s.city >= 4 { 0xffccf6ff } else { p.bush }
-    block(mut s,x+side*21.0,-1.0,z,42.0,h,44.0,base)
-    flank(mut s,x,h-3.0,z,3.0,z+44.0,cap)
-    panel(mut s,x+side*21.0,h-3.0,z,42.0,3.0,cap)
-    let near = z - s.cam.eye.z < 200.0
-    let rows = if near { 5u32 } else { 1u32 }
-    for j in 0..rows {
-        let y = h - 12.0 - j.to_f32()*10.0
-        if y < 3.0 { break }
-        let window = if (index+j)%3 == 1 { 0xff203462 } else { light }
-        flank(mut s,x,y,z+4.0,4.5,z+18.0,window)
-        flank(mut s,x,y,z+22.0,4.5,z+39.0,window)
-        panel(mut s,x+side*14.0,y,z,19.0,4.5,window)
-    }
-    if near {
-        let neon = if index%2 == 0 { 0xffff5798 } else { 0xff50fffb }
-        block(mut s,x-side*1.0,10.0,z+4.0,3.0,23.0,6.0,0xff15184b)
-        panel(mut s,x-side*1.0,11.0,z+4.0,1.4,21.0,neon)
-        flank(mut s,x-side*2.5,12.0,z+5.0,19.0,z+9.0,neon)
-    }
-    if s.city == 3 {
-        for i in 0..4 {
-            let a = z+i.to_f32()*10.0
-            facet(mut s,v3(x,h,a),v3(x,h,a+11.0),v3(x-5.0*side,h*0.54,a+5.0),0xff54dd65)
+    let depth = 40.0f32
+    let h = 24.0f32+((index*7)%5).to_f32()*4.5
+    let x = side*(42.0+((index*5)%3).to_f32()*2.5)
+    let w = 30.0f32
+    let mid = x+side*w*0.5
+    let d = z-s.cam.eye.z
+    let base = plaster(s.city,index)
+    let accent = plaster(s.city,index+3)
+    block(mut s,mid,0.0,z,w,h,depth,base)
+    flank(mut s,x,0.0,z,3.0,z+depth,dim(base,0.25))
+    if index%3 != 1 {
+        // Barrel-tile gable, ridge parallel to the track.
+        let ridge = h+10.0
+        let eave = x-side*1.8
+        quad4(mut s,v3(eave,h-0.6,z-1.0),v3(mid,ridge,z-1.0),v3(mid,ridge,z+depth),v3(eave,h-0.6,z+depth),dim(p.roof,0.12),lit(p.roof,0.25),lit(p.roof,0.25),dim(p.roof,0.12))
+        facet(mut s,v3(x,h,z),v3(x+side*w,h,z),v3(mid,ridge,z),lit(base,0.1))
+        if d < 110.0 {
+            for i in 0..5 {
+                let a = z+4.0+i.to_f32()*8.0
+                quad(mut s,v3(eave,h-0.5,a),v3(mid,ridge+0.1,a),v3(mid,ridge+0.1,a+1.0),v3(eave,h-0.5,a+1.0),dim(p.roof,0.3))
+            }
         }
+    } else {
+        block(mut s,mid,h,z,w+2.0,2.0,depth,p.trim)
+        if d < 420.0 {
+            // Rooftop water butt.
+            block(mut s,mid-side*5.0,h+2.0,z+14.0,8.0,7.0,8.0,accent)
+        }
+    }
+    if d > 190.0 {
+        // One glass band per side is enough to read as a street from here.
+        if d < 520.0 { flank(mut s,x-side*0.1,16.0,z+5.0,6.0,z+35.0,p.window) }
+        return
+    }
+    let rows = if h > 34.0 { 2u32 } else { 1 }
+    for j in 0..rows {
+        let y = 16.0f32+j.to_f32()*11.0
+        for i in 0..3 {
+            let a = z+5.0+i.to_f32()*12.0
+            if d < 110.0 { flank(mut s,x-side*0.05,y-0.7,a-0.7,7.4,a+6.7,0xfffffaf0) }
+            quad4(mut s,v3(x-side*0.1,y,a),v3(x-side*0.1,y+6.0,a),v3(x-side*0.1,y+6.0,a+6.0),v3(x-side*0.1,y,a+6.0),p.window,lit(p.window,0.6),lit(p.window,0.35),p.window)
+            if d < 120.0 { floor_strip(mut s,x-side*0.8,y-0.8,a-1.0,1.6,a+7.0,p.leaf_lit) }
+        }
+        if index%3 != 2 || d < 60.0 {
+            panel(mut s,mid-side*6.0,y,z-0.05,6.0,6.5,p.window)
+            panel(mut s,mid+side*5.0,y,z-0.05,6.0,6.5,p.window)
+        }
+    }
+    if d < 200.0 {
+        flank(mut s,x-side*0.1,0.0,z+16.0,8.5,z+22.0,p.trim)
+        awning(mut s,x,side,z+5.0,30.0,if index%2 == 0 { p.fruit } else { p.trim })
+    }
+}
+
+// Pumping windmill with turning cloth sails.
+priv fn windmill(mut s: Scene, side: f32, z: f32) {
+    let x = side*50.0
+    let p = s.colors
+    let hub = v3(x,44.0,z-6.0)
+    quad4(mut s,v3(x-8.0,0.0,z),v3(x+8.0,0.0,z),v3(x+5.0,42.0,z),v3(x-5.0,42.0,z),dim(p.wall,0.2),dim(p.wall,0.3),p.wall,lit(p.wall,0.3))
+    facet(mut s,v3(x-6.6,41.5,z-0.2),v3(x+6.6,41.5,z-0.2),v3(x,52.0,z-0.2),p.roof)
+    panel(mut s,x,0.0,z-0.1,5.0,9.0,p.trim)
+    panel(mut s,x,22.0,z-0.1,3.4,5.0,p.window)
+    for i in 0..4 {
+        let a = s.time*0.7+i.to_f32()*1.5707963
+        let cx = std.f32.cos(a)
+        let cy = std.f32.sin(a)
+        quad(mut s,v3(hub.x,hub.y,hub.z),v3(hub.x+cx*20.0,hub.y+cy*20.0,hub.z),v3(hub.x+cx*19.0-cy*6.0,hub.y+cy*19.0+cx*6.0,hub.z),v3(hub.x+cx*4.0-cy*5.0,hub.y+cy*4.0+cx*5.0,hub.z),if i%2 == 0 { 0xfffffaf0 } else { p.fruit })
+    }
+    disc(mut s,hub.x,hub.y,hub.z-0.2,1.7,1.0,0.0,p.sleeper,p.trim)
+}
+
+// Wordless roadside board: a sun over waves.
+priv fn billboard(mut s: Scene, side: f32, z: f32, index: u32) {
+    let x = side*41.0
+    let p = s.colors
+    block(mut s,x-5.0,0.0,z,1.3,14.0,1.3,p.sleeper)
+    block(mut s,x+5.0,0.0,z,1.3,14.0,1.3,p.sleeper)
+    block(mut s,x,13.0,z,20.0,13.0,1.2,0xfffffaf0)
+    let art = plaster(s.city,index)
+    quad4(mut s,v3(x-9.0,14.0,z-0.1),v3(x+9.0,14.0,z-0.1),v3(x+9.0,25.0,z-0.1),v3(x-9.0,25.0,z-0.1),p.trim,p.trim,art,art)
+    disc(mut s,x,18.5,z-0.2,4.0,1.0,0.0,p.fruit,p.lamp)
+    for i in 0..4 {
+        let a = x-6.75+i.to_f32()*4.5
+        facet(mut s,v3(a-2.25,14.0,z-0.3),v3(a+2.25,14.0,z-0.3),v3(a,17.5,z-0.3),0xffffffff)
     }
 }
 
 priv fn gantry(mut s: Scene,z: f32) {
-    let light = if s.city >= 4 { 0xffffce67 } else { s.colors.rail }
+    let p = s.colors
+    let steel = dim(p.trim,0.12)
+    if z-s.cam.eye.z > 330.0 {
+        for j in 0..2 { panel(mut s,(j.to_f32()*2.0-1.0)*32.0,0.0,z,1.8,45.0,steel) }
+        panel(mut s,0.0,45.0,z,66.0,2.2,steel)
+        for i in 0..3 { panel(mut s,(i.to_f32()-1.0)*20.0,39.5,z,4.6,5.6,INK) }
+        return
+    }
     for j in 0..2 {
         let side = j.to_f32()*2.0-1.0
-        let x = side*34.0
-        block(mut s,x,0.0,z,2.0,46.0,2.0,0xff233967)
-        quad(mut s,v3(x,34.0,z),v3(x,37.0,z),v3(x*0.76,45.0,z),v3(x*0.68,45.0,z),0xff334a77)
-        panel(mut s,x,1.0,z,1.1,30.0,light)
-        panel(mut s,side*21.0,41.5,z,9.0,1.5,light)
-        panel(mut s,side*21.0,40.0,z,12.0,3.0,0x48ffefd1)
-        if s.city >= 4 && z-s.cam.eye.z < 275.0 {
-            for i in 0..3 {
-                let a = side*(5.0+10.0*i.to_f32())
-                panel(mut s,a,38.0,z,0.4,5.0,0xff253664)
-                block(mut s,a,35.5,z,2.6,4.0,2.0,0xffff9b39)
-                panel(mut s,a,36.0,z,1.7,3.0,0xffffee92)
-                panel(mut s,a,33.5,z,6.8,7.8,0x32ffcc49)
-            }
+        block(mut s,side*32.0,0.0,z,1.8,47.0,1.8,steel)
+        block(mut s,side*32.0,0.0,z-0.6,3.6,3.0,3.0,0xfffffaf0)
+        quad(mut s,v3(side*31.0,37.0,z),v3(side*31.0,40.0,z),v3(side*22.0,46.0,z),v3(side*25.0,46.0,z),steel)
+    }
+    block(mut s,0.0,45.0,z,66.0,2.2,1.8,steel)
+    // Signal lamps over each lane, and bunting between them.
+    let phase = (z/192.0+1000.0).to_u32()
+    for i in 0..3 {
+        let x = (i.to_f32()-1.0)*20.0
+        let c = if (phase+i.to_u32())%3 == 0 { 0xffff4d3d } else if (phase+i.to_u32())%3 == 1 { 0xffffc928 } else { 0xff37d67a }
+        block(mut s,x,39.5,z,4.6,5.6,1.8,INK)
+        disc(mut s,x,42.3,z-0.1,1.8,1.0,0.0,c,lit(c,0.6))
+    }
+    if z-s.cam.eye.z < 330.0 {
+        for i in 0..10 {
+            let x = -27.0+i.to_f32()*6.0
+            if i%10 == 9 { continue }
+            let c = if i%3 == 0 { p.fruit } else if i%3 == 1 { 0xfffffaf0 } else { p.leaf_lit }
+            facet(mut s,v3(x-1.8,45.0,z-0.2),v3(x+1.8,45.0,z-0.2),v3(x,41.0+0.4*std.f32.sin(s.time*3.0+x),z-0.4),c)
         }
     }
-    block(mut s,0.0,43.0,z,71.0,3.0,2.0,0xff27365e)
-    panel(mut s,0.0,45.0,z,71.0,1.0,light)
 }
 
 priv fn track(mut s: Scene) {
     let eye = s.cam.eye.z
     let p = s.colors
     let origin = std.f32.floor(eye/48.0)*48.0
-    let lava = s.lava
-    let ground = if lava { 0xffff5716 } else { p.bed }
+    let ground = if s.lava { 0xffff7a2a } else { p.ground }
+    let ballast = if s.lava { 0xffb5432c } else { p.ballast }
     for k in 0..21 {
         let z = origin + (20.0-k.to_f32())*48.0
         let end = z+48.0
-        if end < eye+1.0 || z-eye > p.end { continue }
-        let a = std.num.max(eye+1.0,z)
+        let d = z-eye
+        if d > p.end { continue }
         let index = (z/48.0+1000.0).to_u32()
-        let near = z-eye < 190.0
-        floor_strip(mut s,0.0,-0.4,a,330.0,end,ground)
-        if z-eye > 408.0 {
-            floor_strip(mut s,0.0,0.0,a,60.0,end,lerp_argb(p.bed,0xff0d1144,0.44))
+        floor_strip(mut s,0.0,-0.4,z,420.0,end,ground)
+        if d < 200.0 {
+            // Sun-bleached patches keep the open ground from reading as flat.
             for j in 0..2 {
-                let dir = j.to_f32()*2.0-1.0
-                floor_strip(mut s,dir*30.0,0.4,a,2.0,end,p.rail)
-                let high = 45.0f32 + ((index*17+j.to_u32()*33)%54).to_f32()
-                panel(mut s,dir*68.0,0.0,z,60.0,high,p.wall)
+                let side = j.to_f32()*2.0-1.0
+                floor_strip(mut s,side*(33.0+(index%3).to_f32()),-0.3,z+((index*11+j.to_u32()*7)%20).to_f32(),5.0,z+30.0,if s.lava { 0xffffb03a } else { lit(ground,0.35) })
             }
-            continue
         }
         for j in 0..3 {
             let x = (j.to_f32()-1.0)*20.0
-            floor_strip(mut s,x,0.0,a,16.4,end,lerp_argb(p.bed,0xff0d1144,0.44))
-            if near {
+            if d < 330.0 {
+            quad4(mut s,v3(x-8.6,-0.3,z),v3(x-6.6,0.05,z),v3(x-6.6,0.05,end),v3(x-8.6,-0.3,end),lit(ballast,0.2),ballast,ballast,lit(ballast,0.2))
+            quad4(mut s,v3(x+6.6,0.05,z),v3(x+8.6,-0.3,z),v3(x+8.6,-0.3,end),v3(x+6.6,0.05,end),ballast,dim(ballast,0.18),dim(ballast,0.18),ballast)
+            }
+            floor_strip(mut s,x,0.05,z,if d < 330.0 { 13.2 } else { 16.0 },end,if d < 330.0 { ballast } else { lerp_argb(ballast,p.sleeper,0.3) })
+            if d < 250.0 {
                 for i in 0..6 {
                     let q = z+8.0*i.to_f32()
-                    if q >= a { floor_strip(mut s,x,0.1,q,14.0,q+2.6,0xff3b3d63) }
+                    if d < 130.0 { floor_strip(mut s,x,0.08,q-0.7,14.0,q+2.7,dim(p.sleeper,0.45)) }
+                    floor_strip(mut s,x,0.3,q,14.0,q+2.7,p.sleeper)
                 }
             }
             for i in 0..2 {
                 let b = x-5.0+10.0*i.to_f32()
-                if near { floor_strip(mut s,b,0.2,a,1.7,end,0xff16234d) }
-                floor_strip(mut s,b,0.45,a,0.88,end,p.rail)
+                if d < 170.0 {
+                    if d < 80.0 { floor_strip(mut s,b,0.32,z,1.9,end,dim(p.sleeper,0.5)) }
+                    flank(mut s,if b > s.cam.eye.x { b-0.45 } else { b+0.45 },0.32,z,0.7,end,0xff7d8794)
+                }
+                floor_strip(mut s,b,1.02,z,0.9,end,p.rail)
             }
         }
         for j in 0..2 {
-            let dir = j.to_f32()*2.0-1.0
-            block(mut s,dir*34.0,0.0,z,6.5,2.4,48.0,p.wall)
-            floor_strip(mut s,dir*31.0,2.5,a,1.0,end,p.rail)
-            if lava { floor_strip(mut s,dir*10.0,0.0,a,1.8,end,0xffffcf21) }
-            if z > eye+2.0 && z-eye < p.end { tower(mut s,dir,z,index+13*j.to_u32()) }
+            let side = j.to_f32()*2.0-1.0
+            let id = index*2+j.to_u32()
+            // The opening yard keeps this space for parked trams.
+            let yard = s.siding && z < 144.0
+            if yard {
+                floor_strip(mut s,side*46.0,0.05,z,14.0,end,ballast)
+                floor_strip(mut s,side*41.0,0.9,z,0.9,end,p.rail)
+                floor_strip(mut s,side*51.0,0.9,z,0.9,end,p.rail)
+                if d < 420.0 { tree(mut s,side*66.0,z+20.0,1.5,true) }
+                continue
+            }
+            if s.city == 0 && id%13 == 5 { windmill(mut s,side,z+20.0) }
+            else if id%7 == 3 {
+                tree(mut s,side*54.0,z+34.0,1.4,d < 150.0)
+                tree(mut s,side*46.0,z+20.0,1.1,d < 150.0)
+                billboard(mut s,side,z+6.0,id)
+            } else { house(mut s,side,z+4.0,id) }
+            // Low whitewashed wall with a tile course, then a tree or shrub in front of it.
+            block(mut s,side*36.0,0.0,z,2.4,5.0,48.0,p.wall)
+            flank(mut s,side*34.75,3.2,z,1.0,end,p.trim)
+            if d < 130.0 {
+                for i in 0..6 {
+                    let a = z+i.to_f32()*8.0
+                    facet(mut s,v3(side*34.7,1.0,a+4.0),v3(side*34.7,3.0,a+2.0),v3(side*34.7,3.0,a+6.0),p.trim)
+                }
+            }
+            if id%3 == 0 { tree(mut s,side*37.5,z+40.0,0.95,d < 180.0) }
+            else if d < 260.0 { puff(mut s,side*33.0,1.8,z+12.0,3.0,p.leaf,p.leaf_lit,dim(p.leaf,0.35)) }
         }
-        if index%4 == 0 && z > eye+8.0 && z-eye < p.end {
-            gantry(mut s,z)
+        if s.lava {
+            for j in 0..2 { floor_strip(mut s,j.to_f32()*20.0-10.0,0.0,z,2.4,end,0xffffe04a) }
         }
     }
 }
 
+// ---------------------------------------------------------------------------
+// Trams
+// ---------------------------------------------------------------------------
 
-// Night express livery, with illuminated destination board and split cab glass.
-priv fn express(mut s: Scene,x: f32,z: f32,w: f32,length: f32,variant: u32,moving: bool) {
-    let p = s.colors
-    let end = z+length
-    let front = std.num.max(s.cam.eye.z+2.0,z)
-    let color = if moving { 0xffff4852u32 } else if variant%4 == 0 { 0xff2f87ec } else if variant%4 == 1 { 0xfffe8852 } else if variant%4 == 2 { 0xff984cef } else { 0xff09bda6 }
-    let roof = lerp_argb(p.rail,0xffb7c4e9,0.39)
-    let side = if x < s.cam.eye.x { x+w*0.5 } else { x-w*0.5 }
-    let near = front - s.cam.eye.z < 300.0
-    floor_strip(mut s,x,0.6,front,w+2.0,end,0x99101637)
-    block(mut s,x,0.6,z,w,26.4,length,color)
-    block(mut s,x,27.0,z,w-0.8,1.0,length,roof)
-    if !near {
-        panel(mut s,x,12.0,z,w*0.92,12.8,0xff102043)
-        panel(mut s,x,5.0,z,w,4.0,if moving { 0xffffef62 } else { roof })
-        return
-    }
-    if s.cam.eye.y > 28.0 {
-        floor_strip(mut s,x,28.0,front,w*0.64,end,0xff8396be)
-        floor_strip(mut s,x,28.0,front,w*0.58,end,0xffbecce1)
-    }
-    if std.f32.abs(x-s.cam.eye.x) > w*0.5 {
-        flank(mut s,side,4.0,front,8.0,end,roof)
-        flank(mut s,side,14.0,front,9.0,end,0xff172348)
-        if near {
-            let q = end-14.0
-            while q > front-14.0 {
-                let a = std.num.max(q,front)
-                if a < q+11.0 { flank(mut s,side,15.0,a,7.0,q+11.0,0xff4982ae) }
-                q -= 14.0
+@derive(Copy)
+priv struct Livery {
+    lower: u32
+    upper: u32
+    band: u32
+    roof: u32
+}
+
+priv fn livery(variant: u32, moving: bool) -> Livery {
+    if moving { Livery { lower: 0xffe2336b, upper: 0xfffff1c9, band: 0xffffc21f, roof: 0xff8c2152 } }
+    else if variant%4 == 0 { Livery { lower: 0xffff8a2b, upper: 0xfffff3df, band: 0xffffffff, roof: 0xffc75a26 } }
+    else if variant%4 == 1 { Livery { lower: 0xff14a3a0, upper: 0xffeafbf2, band: 0xffffe27a, roof: 0xff0f7076 } }
+    else if variant%4 == 2 { Livery { lower: 0xff8a56c9, upper: 0xfff8ecff, band: 0xffffb3cf, roof: 0xff5e3a94 } }
+    else { Livery { lower: 0xff6fb52c, upper: 0xfffbf8dc, band: 0xffffffff, roof: 0xff47802a } }
+}
+
+// One slice of a tram body between a and b. The livery pattern is anchored to the tram's nose.
+priv fn tram_slice(mut s: Scene, x: f32, nose: f32, w: f32, a: f32, b: f32, paint: Livery) {
+    let d = a-s.cam.eye.z
+    let half = w*0.5
+    if d < 300.0 { floor_strip(mut s,x,0.4,a,w+3.0,b,0x553b2a63) }
+    let outside = std.f32.abs(x-s.cam.eye.x) > half
+    let dir = if x > s.cam.eye.x { -1.0f32 } else { 1.0f32 }
+    let side = x+dir*half
+    if outside {
+        let shade = if dir < 0.0 { 0.0f32 } else { 0.16f32 }
+        let low = dim(paint.lower,shade)
+        let high = dim(paint.upper,shade)
+        if d < 420.0 { flank(mut s,side-dir*0.6,0.8,a,3.2,b,INK) }
+        quad4(mut s,v3(side,3.4,a),v3(side,12.0,a),v3(side,12.0,b),v3(side,3.4,b),dim(low,0.18),low,low,dim(low,0.18))
+        flank(mut s,side,12.0,a,12.6,b,high)
+        if d < 360.0*s.detail {
+            let glass = 0xff2b5f86u32
+            let first = std.f32.floor((a-nose)/12.0)
+            for i in 0..4 {
+                let q = nose+(first+i.to_f32())*12.0
+                if q >= b { break }
+                if q < a-0.01 { continue }
+                // Scalloped livery edge, one wave per window bay.
+                let edge = side+dir*0.05
+                facet(mut s,v3(edge,12.0,q),v3(edge,12.0,q+6.0),v3(edge,14.2,q+3.0),low)
+                facet(mut s,v3(edge,12.0,q+6.0),v3(edge,12.0,q+12.0),v3(edge,14.2,q+9.0),low)
+                quad4(mut s,v3(edge,15.0,q+2.0),v3(edge,22.4,q+2.0),v3(edge,22.4,q+10.4),v3(edge,15.0,q+10.4),glass,0xff9fe6f2,0xff5fb3d0,glass)
+                if d < 200.0*s.detail {
+                    flank(mut s,edge,15.0,q+5.9,7.4,q+6.5,high)
+                    let hub = q+6.0
+                    quad(mut s,v3(edge,0.5,hub-0.9),v3(edge,0.5,hub+0.9),v3(edge,1.5,hub+1.9),v3(edge,1.5,hub-1.9),0xff6d7685)
+                    quad(mut s,v3(edge,1.5,hub-1.9),v3(edge,1.5,hub+1.9),v3(edge,3.3,hub+1.9),v3(edge,3.3,hub-1.9),0xff8e97a3)
+                }
             }
         }
+        if d < 420.0 { flank(mut s,side+dir*0.08,7.0,a,1.4,b,paint.band) }
     }
-    if front > z { return }
-    panel(mut s,x,1.0,z,w,3.0,0xff1e264a)
-    panel(mut s,x,5.0,z,w,5.0,roof)
-    panel(mut s,x,12.0,z,w*0.92,12.8,0xff102043)
-    if near {
-        panel(mut s,x,23.0,z,6.4,1.0,0xffffcc52)
-        panel(mut s,x,1.5,z,5.0,2.5,0xff38477a)
-    }
-    for j in 0..2 {
-        let dir = 2.0*j.to_f32()-1.0
-        let a = x+w*0.225*dir
-        panel(mut s,a,13.0,z,w*0.4,9.0,0xff315487)
-        if near {
-            facet(mut s,v3(a-w*0.2,22.0,z),v3(a+w*0.2,22.0,z),v3(a-w*0.2,15.0,z),0xff4e9fcb)
-            let b = x+w*0.47*dir
-            quad(mut s,v3(x,3.0,z),v3(b,7.0,z),v3(b,9.0,z),v3(x,5.0,z),color)
+    // Barrel roof: two shoulders and a flat walkway level with ROOF_HEIGHT.
+    let crown = w*0.34
+    quad4(mut s,v3(x-half,24.6,a),v3(x-crown,ROOF_HEIGHT,a),v3(x-crown,ROOF_HEIGHT,b),v3(x-half,24.6,b),paint.roof,lit(paint.roof,0.3),lit(paint.roof,0.3),paint.roof)
+    quad4(mut s,v3(x+crown,ROOF_HEIGHT,a),v3(x+half,24.6,a),v3(x+half,24.6,b),v3(x+crown,ROOF_HEIGHT,b),paint.roof,dim(paint.roof,0.25),dim(paint.roof,0.25),paint.roof)
+    if s.cam.eye.y > ROOF_HEIGHT {
+        floor_strip(mut s,x,ROOF_HEIGHT,a,crown*2.0,b,lit(paint.upper,0.2))
+        if d < 240.0*s.detail {
+            // Boarded walkway.
+            let first = std.f32.floor((a-nose)/8.0)
+            for i in 0..5 {
+                let q = nose+(first+i.to_f32())*8.0
+                if q >= b { break }
+                if q >= a-0.01 { floor_strip(mut s,x,ROOF_HEIGHT+0.04,q,crown*2.0,q+1.1,lerp_argb(paint.upper,paint.roof,0.45)) }
+            }
+            for j in 0..2 { floor_strip(mut s,x+(j.to_f32()*2.0-1.0)*crown,ROOF_HEIGHT+0.06,a,0.8,b,paint.band) }
         }
-        let b = x+w*0.32*dir
-        panel(mut s,b,6.5,z,4.8,3.8,0xff202548)
-        if moving {
-            panel(mut s,b,4.0,z,8.4,9.0,0x75ffdd39)
-            panel(mut s,b,6.2,z,5.4,4.5,0xffffd02f)
-        }
-        panel(mut s,b,7.1,z,3.7,2.5,if moving { 0xffffffff } else { p.lamp })
     }
 }
 
-priv fn bush(mut s: Scene,x: f32,y: f32,z: f32,r: f32,color: u32) {
-    let crown = v3(x,y+r*1.5,z)
-    let tip = v3(x-r*0.28,y+r*0.64,z-r*0.6)
-    let left = v3(x-r,y+r*0.36,z)
-    let right = v3(x+r,y+r*0.36,z)
-    let base = v3(x,y,z-r*0.36)
-    facet(mut s,crown,left,tip,lerp_argb(color,0xffffffff,0.4))
-    facet(mut s,crown,tip,right,color)
-    facet(mut s,left,base,tip,lerp_argb(color,0xff162450,0.27))
-    facet(mut s,tip,base,right,lerp_argb(color,0xff162450,0.5))
+// Bowed tram front with a wrap-around windscreen, a route disc and a slatted bumper.
+priv fn tram_nose(mut s: Scene, x: f32, z: f32, w: f32, paint: Livery, moving: bool) {
+    let half = w*0.5
+    let bow = z-2.2
+    let inner = w*0.3
+    let d = z-s.cam.eye.z
+    let xs = [x-half,x-inner,x+inner,x+half]
+    let zs = [z,bow,bow,z]
+    for i in 0..3 {
+        let shade = if i == 0 { 0.0f32 } else if i == 1 { 0.04 } else { 0.18 }
+        let l = xs[i]
+        let r = xs[i+1]
+        let zl = zs[i]
+        let zr = zs[i+1]
+        let low = dim(paint.lower,shade)
+        let high = dim(paint.upper,shade)
+        quad(mut s,v3(l,0.9,zl),v3(r,0.9,zr),v3(r,3.6,zr),v3(l,3.6,zl),INK)
+        quad4(mut s,v3(l,3.4,zl),v3(r,3.4,zr),v3(r,12.0,zr),v3(l,12.0,zl),dim(low,0.2),dim(low,0.2),low,low)
+        quad(mut s,v3(l,12.0,zl),v3(r,12.0,zr),v3(r,24.6,zr),v3(l,24.6,zl),high)
+        quad4(mut s,v3(l+0.5,13.4,zl-0.05),v3(r-0.5,13.4,zr-0.05),v3(r-0.5,21.4,zr-0.05),v3(l+0.5,21.4,zl-0.05),0xff235678,0xff235678,0xff8fe0f0,0xffb9f3f7)
+        // Hooded roof edge.
+        quad4(mut s,v3(l,24.6,zl),v3(r,24.6,zr),v3(x+(r-x)*0.68,ROOF_HEIGHT,z),v3(x+(l-x)*0.68,ROOF_HEIGHT,z),paint.roof,paint.roof,lit(paint.roof,0.35),lit(paint.roof,0.35))
+        quad(mut s,v3(l,11.4,zl-0.1),v3(r,11.4,zr-0.1),v3(r,12.8,zr-0.1),v3(l,12.8,zl-0.1),paint.band)
+    }
+    if d < 460.0 {
+        quad(mut s,v3(x-3.6,13.4,bow-0.1),v3(x-2.0,13.4,bow-0.1),v3(x+1.6,21.4,bow-0.1),v3(x,21.4,bow-0.1),0x66ffffff)
+        // Route disc on the brow.
+        disc(mut s,x,24.2,bow-0.3,2.5,1.0,0.0,paint.band,0xffffffff)
+        disc(mut s,x,24.2,bow-0.4,1.5,1.0,0.0,paint.lower,paint.lower)
+        for i in 0..5 { panel(mut s,x-4.0+i.to_f32()*2.0,1.0,bow-0.5,1.0,2.8,0xffe9dfc8) }
+    }
+    if moving {
+        // Bright arrow stripes and twin lamps mark a tram that is coming at the player.
+        for i in 0..2 {
+            let y = 4.0f32+i.to_f32()*3.0
+            quad(mut s,v3(x-3.0,y+2.6,bow-0.1),v3(x,y,bow-0.1),v3(x,y+1.6,bow-0.1),v3(x-3.0,y+4.2,bow-0.1),paint.band)
+            quad(mut s,v3(x+3.0,y+2.6,bow-0.1),v3(x,y,bow-0.1),v3(x,y+1.6,bow-0.1),v3(x+3.0,y+4.2,bow-0.1),paint.band)
+        }
+        for j in 0..2 {
+            let a = x+(j.to_f32()*2.0-1.0)*w*0.35
+            let pulse = 1.0f32+0.08*std.f32.sin(s.time*14.0)
+            quad4(mut s,v3(a-1.6,0.6,bow),v3(a+1.6,0.6,bow),v3(a+6.5,0.6,z-46.0),v3(a-6.5,0.6,z-46.0),0x88ffe680,0x88ffe680,0x00ffe680,0x00ffe680)
+            disc_fade(mut s,a,8.0,bow-1.0,6.2*pulse,0xc0ffe98a,0x00ffd23a)
+            disc(mut s,a,8.0,bow-1.2,2.2,1.0,0.0,0xffffd23a,0xfffffbe0)
+        }
+    } else {
+        disc(mut s,x,8.0,bow-0.3,2.6,1.0,0.0,INK,INK)
+        disc(mut s,x,8.0,bow-0.4,2.0,1.0,0.0,s.colors.lamp,0xfffffdf0)
+    }
+}
+
+priv fn disc_fade(mut s: Scene,x: f32,y: f32,z: f32,r: f32,center: u32,rim: u32) {
+    let hub = v3(x,y,z)
+    let b = v3(x+r,y,z)
+    for j in 1..=12 {
+        let t = j.to_f32()*0.5235988
+        let c = v3(x+r*std.f32.cos(t),y+r*std.f32.sin(t),z)
+        facet3(mut s,hub,b,c,center,rim,rim)
+        b = c
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Obstacles
+// ---------------------------------------------------------------------------
+
+priv fn slanted(mut s: Scene,x: f32,y: f32,z: f32,w: f32,h: f32,n: u32,base: u32,stripe: u32) {
+    panel(mut s,x,y,z,w,h,base)
+    let step = w/n.to_f32()
+    let skew = step*0.5
+    for i in 0..n {
+        let l = x-w*0.5+i.to_f32()*step
+        quad(mut s,v3(l,y,z-0.05),v3(l+step*0.5,y,z-0.05),v3(l+step*0.5+skew,y+h,z-0.05),v3(l+skew,y+h,z-0.05),stripe)
+    }
+}
+
+// Jump it: a timber sawhorse with two striped boards and blinking lamps.
+priv fn sawhorse(mut s: Scene,x: f32,z: f32,w: f32,l: f32) {
+    let wood = 0xffb9743cu32
+    floor_strip(mut s,x,0.5,z-1.0,w+1.0,z+l+1.5,0x553b2a63)
+    for j in 0..2 {
+        let a = x+(j.to_f32()*2.0-1.0)*w*0.38
+        quad(mut s,v3(a-0.8,0.0,z+l+1.0),v3(a+0.8,0.0,z+l+1.0),v3(a+0.6,9.0,z+0.8),v3(a-0.6,9.0,z+0.8),dim(wood,0.3))
+        quad(mut s,v3(a-0.9,0.0,z-1.0),v3(a+0.9,0.0,z-1.0),v3(a+0.7,9.4,z+0.8),v3(a-0.7,9.4,z+0.8),wood)
+    }
+    block(mut s,x,6.0,z,w,3.6,0.9,0xfffff6e2)
+    slanted(mut s,x,6.0,z-0.05,w-0.9,3.6,5,0xfffff6e2,0xffff6a2b)
+    block(mut s,x,2.2,z-0.4,w*0.92,2.2,0.7,0xfffff6e2)
+    slanted(mut s,x,2.2,z-0.45,w*0.86,2.2,5,0xfffff6e2,0xffff6a2b)
+    for j in 0..2 {
+        let a = x+(j.to_f32()*2.0-1.0)*w*0.38
+        let on = std.f32.sin(s.time*7.0+j.to_f32()*3.14) > 0.0
+        disc(mut s,a,9.9,z-0.2,1.1,1.0,0.0,if on { 0xffffc21f } else { 0xffd98322 },if on { 0xfffffbd0 } else { 0xffffc21f })
+    }
+}
+
+// Roll under it: a market canopy slung between two poles, open to daylight below its fringe.
+priv fn canopy(mut s: Scene,x: f32,z: f32,w: f32,l: f32) {
+    let blue = 0xff2379c9u32
+    let cream = 0xfffff6e2u32
+    floor_strip(mut s,x,0.5,z,w,z+l+2.0,0x443b2a63)
+    for j in 0..2 {
+        let a = x+(j.to_f32()*2.0-1.0)*w*0.47
+        block(mut s,a,0.0,z+l*0.4,1.3,19.0,1.3,0xffb9743c)
+        block(mut s,a,0.0,z+l*0.2,2.6,1.6,2.6,INK)
+        disc(mut s,a,19.4,z+l*0.4,1.2,1.0,0.0,0xffffc21f,0xfffff3b0)
+    }
+    let n = 6u32
+    let step = w/6.0
+    for i in 0..n {
+        let c = if i%2 == 0 { blue } else { cream }
+        let a = x-w*0.5+i.to_f32()*step
+        quad4(mut s,v3(a,7.6,z),v3(a+step,7.6,z),v3(a+step,18.0,z+l*0.5),v3(a,18.0,z+l*0.5),dim(c,0.12),dim(c,0.12),lit(c,0.15),lit(c,0.15))
+        facet(mut s,v3(a,7.6,z),v3(a+step,7.6,z),v3(a+step*0.5,6.0,z),c)
+    }
+    panel(mut s,x,7.3,z-0.05,w,0.7,0xffffc21f)
+    // A down arrow says which way to go.
+    facet(mut s,v3(x-2.6,13.0,z-0.1),v3(x+2.6,13.0,z-0.1),v3(x,9.0,z-0.1),0xffff6a2b)
+    panel(mut s,x,13.0,z-0.1,2.0,2.8,0xffff6a2b)
+}
+
+// Go around it: a stack of luggage crates.
+priv fn crates(mut s: Scene,x: f32,z: f32,w: f32,l: f32) {
+    floor_strip(mut s,x,0.5,z-0.6,w+1.0,z+l+1.5,0x553b2a63)
+    let tones = [0xffd9534au32,0xff2f9c95u32,0xffe5a63au32]
+    for row in 0..2 {
+        for i in 0..2 {
+            let a = x+(i.to_f32()-0.5)*w*0.5
+            let y = row.to_f32()*11.0
+            let c = tones[(row+i*2)%3]
+            block(mut s,a,y,z,w*0.49,10.8,l,c)
+            panel(mut s,a,y+0.8,z-0.05,w*0.42,9.2,lit(c,0.18))
+            panel(mut s,a-w*0.12,y,z-0.1,1.1,10.8,0xfffff1cf)
+            panel(mut s,a+w*0.12,y,z-0.1,1.1,10.8,0xfffff1cf)
+            panel(mut s,a,y+4.4,z-0.12,2.2,1.8,0xffffd35c)
+        }
+    }
+    for j in 0..2 {
+        let q = j.to_f32()*2.0-1.0
+        quad(mut s,v3(x+q*6.0,17.5,z-0.2),v3(x+q*4.4,17.5,z-0.2),v3(x-q*6.0,5.0,z-0.2),v3(x-q*4.4,5.0,z-0.2),0xfffff6e2)
+    }
+}
+
+priv fn shrub(mut s: Scene,x: f32,z: f32) {
+    let p = s.colors
+    let shade = dim(p.leaf,0.4)
+    floor_strip(mut s,x,0.5,z-1.0,13.0,z+7.0,0x553b2a63)
+    puff(mut s,x-3.0,4.6,z+4.0,4.0,p.leaf,p.leaf_lit,shade)
+    puff(mut s,x+3.2,4.4,z+3.6,3.8,p.leaf,p.leaf_lit,shade)
+    puff(mut s,x,5.0,z+2.0,3.6,p.leaf,p.leaf_lit,shade)
+    puff(mut s,x-4.2,2.4,z+1.0,2.7,p.leaf,p.leaf_lit,shade)
+    puff(mut s,x+4.2,2.4,z+1.0,2.7,p.leaf,p.leaf_lit,shade)
+    puff(mut s,x,2.5,z,3.1,p.leaf,p.leaf_lit,shade)
+    for i in 0..5 {
+        let a = i.to_f32()*2.4
+        disc(mut s,x+4.2*std.f32.cos(a),3.8+2.2*std.f32.sin(a),z-1.6,0.6,1.0,0.0,p.fruit,0xfffff6e2)
+    }
+}
+
+// Timber loading ramp cut to a..b, with painted arrows pointing up to the roofs.
+priv fn ramp_slice(mut s: Scene,o: Obstacle,a: f32,b: f32) {
+    let r = o.width*0.5
+    let x = o.x
+    let slope = ROOF_HEIGHT/o.length
+    let ya = (a-o.z)*slope
+    let yb = (b-o.z)*slope
+    if std.f32.abs(x-s.cam.eye.x) > r {
+        let side = if x > s.cam.eye.x { x-r } else { x+r }
+        quad(mut s,v3(side,0.0,a),v3(side,ya,a),v3(side,yb,b),v3(side,0.0,b),0xffa85a2c)
+        quad(mut s,v3(side,std.num.max(0.0f32,ya-1.6),a),v3(side,ya,a),v3(side,yb,b),v3(side,std.num.max(0.0f32,yb-1.6),b),0xffffd35c)
+    }
+    quad(mut s,v3(x-r,ya,a),v3(x+r,ya,a),v3(x+r,yb,b),v3(x-r,yb,b),0xffe9a552)
+    let first = std.f32.floor((a-o.z)/6.0)
+    for i in 0..6 {
+        let q = o.z+(first+i.to_f32())*6.0
+        if q >= b { break }
+        if q < a-0.01 { continue }
+        let y = (q-o.z)*slope+0.05
+        quad(mut s,v3(x-r,y,q),v3(x+r,y,q),v3(x+r,y+0.7*slope,q+0.7),v3(x-r,y+0.7*slope,q+0.7),0xffb8703a)
+    }
+    for j in 0..2 {
+        let c = x+(j.to_f32()*2.0-1.0)*(r-0.6)
+        quad(mut s,v3(c-0.6,ya+0.1,a),v3(c+0.6,ya+0.1,a),v3(c+0.6,yb+0.1,b),v3(c-0.6,yb+0.1,b),0xffffd35c)
+    }
+    let bay = std.f32.floor((a-o.z)/16.0)
+    for i in 0..3 {
+        let q = o.z+(bay+i.to_f32())*16.0+3.0
+        if q >= b { break }
+        if q < a-0.01 || q+9.0 > o.z+o.length { continue }
+        let glow = 0.5f32+0.5*std.f32.sin(s.time*6.0-(q-o.z)*0.12)
+        let c = lerp_argb(0xff12b39a,0xffcffff0,glow)
+        for k in 0..2 {
+            let m = k.to_f32()*2.0-1.0
+            let y = (q-o.z)*slope+0.15
+            quad(mut s,v3(x+m*5.0,y,q),v3(x,y+5.0*slope,q+5.0),v3(x,y+9.0*slope,q+9.0),v3(x+m*5.0,y+4.0*slope,q+4.0),c)
+        }
+    }
 }
 
 priv fn question(mut s: Scene,x: f32,y: f32,z: f32,r: f32) {
@@ -412,70 +919,54 @@ priv fn question(mut s: Scene,x: f32,y: f32,z: f32,r: f32) {
     panel(mut s,x,y,z,r,r,0xffffffff)
 }
 
-priv fn obstacle(mut s: Scene,o: Obstacle) {
+priv fn long_body(k: ObstacleKind) -> bool {
+    k == .StaticTrain || k == .MovingTrain || k == .Ramp || k == .TunnelWall
+}
+
+// Part of an obstacle between a and b. Short props arrive whole.
+priv fn obstacle(mut s: Scene,o: Obstacle,a: f32,b: f32) {
     let x = o.x
-    let y = o.y
     let z = o.z
     let w = o.width
     let l = o.length
     let k = o.kind
     if k == .StaticTrain || k == .MovingTrain {
-        express(mut s,x,z,w,l,o.color_variant,k == .MovingTrain)
+        let moving = k == .MovingTrain
+        let paint = livery(o.color_variant,moving)
+        tram_slice(mut s,x,z,w,a,b,paint)
+        if a <= z { tram_nose(mut s,x,z,w,paint,moving) }
     } else if k == .Ramp {
-        let a = std.num.max(z,s.cam.eye.z+1.0)
-        let h = ROOF_HEIGHT
-        let top = z+l
-        let base = h*(a-z)/l
-        for j in 0..2 {
-            let dx = (j.to_f32()-0.5)*w
-            quad(mut s,v3(x+dx,0.0,a),v3(x+dx,base,a),v3(x+dx,h,top),v3(x+dx,0.0,top),0xffad452a)
-        }
-        let r = w*0.5
-        quad(mut s,v3(x-r,base,a),v3(x+r,base,a),v3(x+r,h,top),v3(x-r,h,top),0xffff8726)
-        for j in 0..4 {
-            let t = j.to_f32()*0.25
-            if z+l*t < a { continue }
-            for i in 0..2 {
-                let dx = (i.to_f32()-0.5)*w
-                quad(mut s,v3(x+dx,h*t,z+l*t),v3(x,h*(t+0.1),z+l*(t+0.1)),v3(x,h*(t+0.2),z+l*(t+0.2)),v3(x+dx,h*(t+0.1),z+l*(t+0.1)),0xffffed6a)
-            }
-        }
+        ramp_slice(mut s,o,a,b)
+    } else if k == .TunnelWall {
+        let c = s.colors.wall
+        block(mut s,x,0.0,a,w,o.height,b-a,c)
+        let face = if x > s.cam.eye.x { x-w*0.5-0.05 } else { x+w*0.5+0.05 }
+        flank(mut s,face,10.0,a,2.4,b,s.colors.trim)
+        flank(mut s,face,o.height-4.0,a,4.0,b,s.colors.roof)
+        flank(mut s,face,20.0,a+4.0,3.0,a+9.0,s.colors.lamp)
     } else if k == .Bush {
-        let c = s.colors.bush
-        bush(mut s,x-3.0,y,z,4.6,c)
-        bush(mut s,x+3.0,y,z,4.0,c)
-        bush(mut s,x,y,z-1.0,5.4,c)
-    } else if k == .Pillar || k == .TunnelWall {
-        block(mut s,x,y,z,w,o.height,l,0xff50648c)
-        panel(mut s,x,y,z,w*0.55,o.height,0xff374569)
-        panel(mut s,x,y+1.0,z,w,2.0,0xffffb735)
-        if k == .TunnelWall {
-            block(mut s,x,y+o.height-3.0,z,w+9.0,4.0,l,0xff213259)
-            panel(mut s,x,y+o.height-3.0,z,w+9.0,1.0,0xff4cfffc)
-        }
+        shrub(mut s,x,z)
+    } else if k == .Pillar {
+        block(mut s,x,0.0,z,w,o.height,l,s.colors.wall)
+        block(mut s,x,0.0,z-0.6,w+2.0,3.0,l+1.2,s.colors.trim)
+        slanted(mut s,x,8.0,z-0.05,w,5.0,3,0xfffff6e2,0xffff6a2b)
+        block(mut s,x,o.height-3.0,z-0.6,w+2.0,3.0,l+1.2,s.colors.trim)
     } else if k == .MysteryHurdle && !o.revealed {
-        block(mut s,x,y,z,w,19.0,l,0xff7122e9)
-        panel(mut s,x,y+1.0,z,w-2.0,17.0,0xffb634ff)
-        question(mut s,x,y+3.0,z,2.0)
+        block(mut s,x,o.y,z,w,19.0,l,0xff7a3fd0)
+        panel(mut s,x,o.y+1.0,z-0.05,w-2.0,17.0,0xffa863f2)
+        question(mut s,x,o.y+3.0,z-0.1,2.0)
     } else {
-        let high = k == .HighBarrier || (k == .MysteryHurdle && y >= 6.0)
+        let high = k == .HighBarrier || (k == .MysteryHurdle && o.y >= 6.0)
         let low = k == .LowBarrier || (k == .MysteryHurdle && o.height <= 10.0)
-        let bottom = if high { 6.0f32 } else { 0.0f32 }
-        let top = if high { 18.0f32 } else if low { 10.0 } else { 22.0 }
-        if high {
-            block(mut s,x-w*0.45,0.0,z,1.6,top,l,0xff233250)
-            block(mut s,x+w*0.45,0.0,z,1.6,top,l,0xff233250)
-        }
-        block(mut s,x,bottom,z,w,top-bottom,l,0xffbb163c)
-        panel(mut s,x,bottom+1.0,z,w,top-bottom-2.0,0xffff3845)
-        for i in 0..3 {
-            let b = x-w*0.5+i.to_f32()*w/3.0
-            quad(mut s,v3(b,bottom+1.0,z),v3(b+w*0.16,bottom+1.0,z),v3(b+w*0.33,top-1.0,z),v3(b+w*0.17,top-1.0,z),0xfffff5df)
-        }
-        panel(mut s,x,top-1.0,z,w,1.0,0xffffd365)
+        if z-s.cam.eye.z > 420.0*s.detail {
+            // Far away only the color code matters: orange to jump, blue to roll, red to avoid.
+            let y = if high { 6.0f32 } else { 0.0 }
+            let top = if high { 18.0f32 } else if low { 10.0 } else { 22.0 }
+            let c = if high { 0xff2379c9 } else if low { 0xffff6a2b } else { 0xffd9534a }
+            slanted(mut s,x,y,z,w,top-y,3,0xfffff6e2,c)
+        } else if high { canopy(mut s,x,z,w,l) } else if low { sawhorse(mut s,x,z,w,l) } else { crates(mut s,x,z,w,l) }
     }
 }
-
 
 priv fn disc(mut s: Scene,x: f32,y: f32,z: f32,r: f32,scale: f32,tilt: f32,color: u32,lit: u32) {
     let a = v3(x,y,z)
@@ -511,14 +1002,14 @@ priv fn coin(mut s: Scene,x: f32,y: f32,z: f32) {
     let t = s.time*4.5+z*0.023
     let spin = std.f32.sin(t)
     let w = 0.26f32+0.74*std.f32.abs(std.f32.cos(t))
-    if z-s.cam.eye.z > 160.0 || s.batch.len() > 2450 {
+    if z-s.cam.eye.z > std.num.max(75.0f32,130.0*s.detail) {
         quad(mut s,v3(x-2.5*w,y,z),v3(x,y+2.9,z),v3(x+2.5*w,y,z),v3(x,y-2.9,z),0xffffd032)
         return
     }
     floor_strip(mut s,x,0.52,z-0.9,3.0,z+0.9,0x72232544)
     disc(mut s,x+0.44*spin,y-0.18,z+0.4,2.65,w,spin,0xffcc550d,0xffffa112)
     disc(mut s,x,y,z,2.55,w,spin,0xffffae0e,0xfffff584)
-    if z-s.cam.eye.z < 125.0 {
+    if z-s.cam.eye.z < 85.0*s.detail {
         disc(mut s,x,y,z-0.08,1.94,w,spin,0xffffdf27,0xffffb018)
         panel(mut s,x,y-1.2,z-0.16,0.86*w,2.4,0xffe78a12)
         panel(mut s,x-w,y+1.2,z,1.1*w,0.42,0xffffffff)
@@ -623,252 +1114,848 @@ priv fn pickup(mut s: Scene,p: Pickup,profile: SaveProfile) {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// Character rig: posed, sun-shaded solids with an ink outline, sorted per figure
+// ---------------------------------------------------------------------------
+
 @derive(Copy)
-priv struct DrawItem {
-    depth: f32
-    pool: u32
-    index: u64
+priv struct Face {
+    a: Vec3
+    b: Vec3
+    c: Vec3
+    d: Vec3
+    ca: u32
+    cb: u32
+    cc: u32
+    cd: u32
+    key: f32
 }
 
-priv fn objects(mut s: Scene,g: Game) {
-    let list: Vec<DrawItem> = []
-    let eye = s.cam.eye.z
-    for i in 0..g.obstacles.len() {
-        let o = g.obstacles[i]
-        if o.active && o.z+o.length > eye+10.0 && o.z < eye+950.0 {
-            // The roof and ramp carry other objects. Paint their support surface first.
-            let support = o.kind == .StaticTrain || o.kind == .MovingTrain || o.kind == .Ramp
-            let depth = if support { o.z+o.length } else { o.z }
-            list.push(DrawItem { depth: depth, pool: 0, index: i })
-        }
-    }
-    for i in 0..g.coins.len() {
-        let c = g.coins[i]
-        if !c.collected && c.z > eye+10.0 && c.z < eye+950.0 {
-            list.push(DrawItem { depth: c.z, pool: 1, index: i })
-        }
-    }
-    for i in 0..g.pickups.len() {
-        let p = g.pickups[i]
-        if !p.collected && p.z > eye+10.0 && p.z < eye+950.0 {
-            list.push(DrawItem { depth: p.z, pool: 2, index: i })
-        }
-    }
-    list.sort_by { a,b =>
-        if a.depth > b.depth { .Less } else if a.depth < b.depth { .Greater } else { .Equal }
-    }
-    for item in list {
-        if item.pool == 0 {
-            obstacle(mut s,g.obstacles[item.index])
-        } else if item.pool == 1 {
-            let c = g.coins[item.index]
-            coin(mut s,c.x,c.y,c.z)
-        } else { pickup(mut s,g.pickups[item.index],g.profile) }
+// Local axes: x right, y up, z the way the figure faces.
+@derive(Copy)
+priv struct Pose {
+    at: Vec3
+    scale: f32
+    pivot: f32
+    yaw: f32
+    tumble: f32
+    lean: f32
+}
+
+priv struct Rig {
+    eye: Vec3
+    at: Vec3
+    scale: f32
+    pivot: f32
+    ys: f32
+    yc: f32
+    ts: f32
+    tc: f32
+    ls: f32
+    lc: f32
+    faces: Vec<Face>
+}
+
+priv fn rig_for(s: Scene, p: Pose) -> Rig {
+    Rig {
+        eye: s.cam.eye, at: p.at, scale: p.scale, pivot: p.pivot
+        ys: std.f32.sin(p.yaw), yc: std.f32.cos(p.yaw)
+        ts: std.f32.sin(p.tumble), tc: std.f32.cos(p.tumble)
+        ls: std.f32.sin(p.lean), lc: std.f32.cos(p.lean)
+        faces: Vec.with_capacity(700)
     }
 }
 
+priv fn add(a: Vec3, b: Vec3) -> Vec3 { v3(a.x+b.x,a.y+b.y,a.z+b.z) }
+priv fn sub(a: Vec3, b: Vec3) -> Vec3 { v3(a.x-b.x,a.y-b.y,a.z-b.z) }
+priv fn mul(a: Vec3, k: f32) -> Vec3 { v3(a.x*k,a.y*k,a.z*k) }
+priv fn dot(a: Vec3, b: Vec3) -> f32 { a.x*b.x+a.y*b.y+a.z*b.z }
+priv fn cross(a: Vec3, b: Vec3) -> Vec3 { v3(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x) }
+priv fn unit(a: Vec3) -> Vec3 { mul(a,1.0/std.num.max(0.0001f32,std.f32.sqrt(dot(a,a)))) }
 
-priv fn kit(id: u32) -> u32 {
-    if id == 0 { 0xffff6826 }
-    else if id == 1 { 0xff1be3df }
-    else if id == 2 { 0xffff4782 }
-    else if id == 3 { 0xffa16bff }
-    else if id == 4 { 0xffb0f226 }
-    else if id == 5 { 0xffffc734 }
-    else if id == 6 { 0xff3179ff }
-    else { 0xfffcf8ff }
+// Tumble about the pivot, lean sideways, then face.
+priv fn turn(r: Rig, p: Vec3) -> Vec3 {
+    let y = p.y*r.tc-p.z*r.ts
+    let z = p.y*r.ts+p.z*r.tc
+    let x = p.x*r.lc+y*r.ls
+    let up = y*r.lc-p.x*r.ls
+    v3(x*r.yc+z*r.ys,up,z*r.yc-x*r.ys)
 }
 
-// Chamfered front plates on the courier's jacket and helmet.
-priv fn plate(mut s: Scene,x: f32,y: f32,z: f32,w: f32,h: f32,r: f32,color: u32) {
-    let l = x-w*0.5
-    let b = x+w*0.5
-    panel(mut s,x,y+r,z,w,h-2.0*r,color)
-    quad(mut s,v3(l,y+r,z),v3(b,y+r,z),v3(b-r,y,z),v3(l+r,y,z),color)
-    quad(mut s,v3(l,y+h-r,z),v3(b,y+h-r,z),v3(b-r,y+h,z),v3(l+r,y+h,z),color)
+priv fn settle(r: Rig, p: Vec3) -> Vec3 {
+    let q = turn(r,v3(p.x,p.y-r.pivot,p.z))
+    v3(r.at.x+q.x*r.scale,r.at.y+(q.y+r.pivot)*r.scale,r.at.z+q.z*r.scale)
 }
 
-priv fn helmet(mut s: Scene,x: f32,y: f32,z: f32,color: u32,guard: bool) {
-    let ink = 0xff111a3au32
-    let white = 0xffe9fbffu32
-    let visor = if guard { 0xffff6666u32 } else { 0xff43fffe }
-    let shell = if guard { 0xff424e78u32 } else { white }
-    let front = z-1.88
-    block(mut s,x,y+0.28,z-1.55,4.6,3.65,3.4,shell)
-    plate(mut s,x,y,front,5.0,4.1,0.84,ink)
-    plate(mut s,x,y+0.16,front,4.78,3.96,0.8,shell)
-    if s.home {
-        plate(mut s,x,y+0.39,front-0.04,4.39,2.88,0.63,0xff7a98bc)
-        plate(mut s,x,y+0.56,front-0.06,4.17,2.62,0.56,ink)
-        facet(mut s,v3(x-1.86,y+2.85,front-0.1),v3(x+1.67,y+2.85,front-0.1),v3(x-1.86,y+1.49,front-0.1),0xff23416c)
-        let blink = if std.f32.sin(s.time*2.1) > 0.988 { 0.15f32 } else { 1.02 }
-        for j in 0..2 {
-            let a = x-0.84+1.68*j.to_f32()
-            plate(mut s,a,y+1.78-blink*0.5,front-0.14,0.51,blink,blink*0.21,visor)
-            panel(mut s,a,y+1.76+blink*0.19,front-0.15,0.33,blink*0.22,white)
-            panel(mut s,x+(a-x)*1.52,y+1.04,front-0.12,0.51,0.16,0xffff845b)
-        }
-    } else {
-        block(mut s,x,y+1.0,front-0.16,4.75,0.74,0.3,ink)
-        panel(mut s,x,y+1.17,front-0.17,2.4,0.35,visor)
-        floor_strip(mut s,x,y+3.97,z-1.55,0.9,z+1.85,color)
+priv fn range_to(r: Rig, p: Vec3) -> f32 {
+    let d = sub(p,r.eye)
+    std.f32.sqrt(dot(d,d))
+}
+
+// `n` is a world-space normal. Lit sides warm up and shaded sides shift to violet.
+priv fn sunlit(color: u32, n: Vec3) -> u32 {
+    let k = -0.42*n.x+0.74*n.y-0.52*n.z
+    if k > 0.0 { lit(color,0.34*k) } else { dim(color,0.1-0.42*k) }
+}
+
+// Outward quad with one normal per corner. Hidden faces become the ink outline.
+priv fn skin_quad(mut r: Rig, a: Vec3, b: Vec3, c: Vec3, d: Vec3, na: Vec3, nb: Vec3, nc: Vec3, nd: Vec3, color: u32, key: f32, ink: f32) {
+    let p = settle(r,a)
+    let q = settle(r,b)
+    let t = settle(r,c)
+    let u = settle(r,d)
+    let wa = turn(r,na)
+    let wb = turn(r,nb)
+    let wc = turn(r,nc)
+    let wd = turn(r,nd)
+    let n = add(add(wa,wb),add(wc,wd))
+    let mid = mul(add(add(p,q),add(t,u)),0.25)
+    let view = sub(mid,r.eye)
+    let away = dot(n,view)
+    if away < 0.0 {
+        r.faces.push(Face { a: p, b: q, c: t, d: u, ca: sunlit(color,wa), cb: sunlit(color,wb), cc: sunlit(color,wc), cd: sunlit(color,wd), key: key })
+    } else if ink > 0.0 && away*away < 0.55*dot(n,n)*dot(view,view) {
+        // Only faces near the silhouette can show past the lit side.
+        let e = ink*r.scale
+        r.faces.push(Face { a: add(p,mul(wa,e)), b: add(q,mul(wb,e)), c: add(t,mul(wc,e)), d: add(u,mul(wd,e)), ca: INK, cb: INK, cc: INK, cd: INK, key: key+0.55 })
     }
+}
+
+// `front` moves a part toward the viewer in the paint order.
+priv fn ball(mut r: Rig, c: Vec3, rx: f32, ry: f32, rz: f32, color: u32, front: f32, bands: u32) {
+    let key = range_to(r,settle(r,c))-front
+    let n = bands+3
+    for i in 0..bands {
+        let t0 = 3.14159*i.to_f32()/bands.to_f32()
+        let t1 = 3.14159*(i+1).to_f32()/bands.to_f32()
+        let s0 = std.f32.sin(t0)
+        let c0 = std.f32.cos(t0)
+        let s1 = std.f32.sin(t1)
+        let c1 = std.f32.cos(t1)
+        let ex = 0.0f32
+        let ez = 1.0f32
+        for j in 1..=n {
+            let a = 6.2831855*j.to_f32()/n.to_f32()
+            let fx = std.f32.sin(a)
+            let fz = std.f32.cos(a)
+            let n0 = v3(s0*ex,c0,s0*ez)
+            let n1 = v3(s0*fx,c0,s0*fz)
+            let n2 = v3(s1*fx,c1,s1*fz)
+            let n3 = v3(s1*ex,c1,s1*ez)
+            skin_quad(mut r,
+                v3(c.x+rx*n0.x,c.y+ry*n0.y,c.z+rz*n0.z),v3(c.x+rx*n1.x,c.y+ry*n1.y,c.z+rz*n1.z)
+                v3(c.x+rx*n2.x,c.y+ry*n2.y,c.z+rz*n2.z),v3(c.x+rx*n3.x,c.y+ry*n3.y,c.z+rz*n3.z)
+                n0,n1,n2,n3,color,key,0.17)
+            ex = fx
+            ez = fz
+        }
+    }
+}
+
+// Tapered tube from a to b. `flat` squashes it along its second axis (depth for upright tubes).
+priv fn tube(mut r: Rig, a: Vec3, b: Vec3, ra: f32, rb: f32, flat: f32, color: u32, front: f32) {
+    let axis = unit(sub(b,a))
+    let guide = if std.f32.abs(axis.x) > 0.8 { v3(0.0,0.0,1.0) } else { v3(1.0,0.0,0.0) }
+    let u = unit(sub(guide,mul(axis,dot(axis,guide))))
+    let w = cross(axis,u)
+    let key = range_to(r,settle(r,mul(add(a,b),0.5)))-front
+    let n0 = u
+    let p0 = mul(u,1.0)
+    let back = mul(axis,-1.0)
+    let sides = if std.num.max(ra,rb) < 0.7 { 6u32 } else { 8 }
+    let step = 6.2831855/sides.to_f32()
+    for j in 1u32..=sides {
+        let t = j.to_f32()*step
+        let co = std.f32.cos(t)
+        let si = std.f32.sin(t)
+        let n1 = add(mul(u,co),mul(w,si))
+        let p1 = add(mul(u,co),mul(w,si*flat))
+        skin_quad(mut r,add(a,mul(p0,ra)),add(a,mul(p1,ra)),add(b,mul(p1,rb)),add(b,mul(p0,rb)),n0,n1,n1,n0,color,key,0.17)
+        if j%2 == 0 && std.num.max(ra,rb) > 0.3 {
+            let th = (j.to_f32()-1.0)*step
+            let pm = add(mul(u,std.f32.cos(th)),mul(w,std.f32.sin(th)*flat))
+            let tz = (j.to_f32()-2.0)*step
+            let pz = add(mul(u,std.f32.cos(tz)),mul(w,std.f32.sin(tz)*flat))
+            skin_quad(mut r,a,add(a,mul(p1,ra)),add(a,mul(pm,ra)),add(a,mul(pz,ra)),back,back,back,back,color,key,0.0)
+            skin_quad(mut r,b,add(b,mul(pz,rb)),add(b,mul(pm,rb)),add(b,mul(p1,rb)),axis,axis,axis,axis,color,key,0.0)
+        }
+        n0 = n1
+        p0 = p1
+    }
+}
+
+// Box around c with half extents along the local axes.
+priv fn crate_part(mut r: Rig, c: Vec3, hx: f32, hy: f32, hz: f32, color: u32, front: f32) {
+    let key = range_to(r,settle(r,c))-front
+    for i in 0..6 {
+        let sign = if i%2 == 0 { 1.0f32 } else { -1.0 }
+        let axis = i/2
+        let n = if axis == 0 { v3(sign,0.0,0.0) } else if axis == 1 { v3(0.0,sign,0.0) } else { v3(0.0,0.0,sign) }
+        let u = if axis == 0 { v3(0.0,hy,0.0) } else { v3(hx,0.0,0.0) }
+        let w = if axis == 2 { v3(0.0,hy,0.0) } else { v3(0.0,0.0,hz) }
+        let m = add(c,v3(n.x*hx,n.y*hy,n.z*hz))
+        skin_quad(mut r,sub(sub(m,u),w),sub(add(m,u),w),add(add(m,u),w),add(sub(m,u),w),n,n,n,n,color,key,0.17)
+    }
+}
+
+// Flat oval mark on a surface that faces `n`.
+priv fn mark(mut r: Rig, c: Vec3, w: f32, h: f32, n: Vec3, color: u32, front: f32) {
+    let at = settle(r,c)
+    let nw = turn(r,n)
+    if dot(nw,sub(at,r.eye)) >= 0.0 { return }
+    let side = unit(cross(v3(0.0,1.0,0.0),n))
+    let up = cross(n,side)
+    let key = range_to(r,at)-front
+    let ring = [v3(1.0,0.0,0.0),v3(0.72,0.72,0.0),v3(0.0,1.0,0.0),v3(-0.72,0.72,0.0),v3(-1.0,0.0,0.0),v3(-0.72,-0.72,0.0),v3(0.0,-1.0,0.0),v3(0.72,-0.72,0.0)]
+    for i in 0..3 {
+        // Quads (0,1,2,3), (0,3,4,7) and (4,5,6,7) cover the octagon.
+        let ids = if i == 0 { [0u64,1u64,2u64,3u64] } else if i == 1 { [0u64,3u64,4u64,7u64] } else { [4u64,5u64,6u64,7u64] }
+        let a = settle(r,add(c,add(mul(side,ring[ids[0]].x*w),mul(up,ring[ids[0]].y*h))))
+        let b = settle(r,add(c,add(mul(side,ring[ids[1]].x*w),mul(up,ring[ids[1]].y*h))))
+        let d = settle(r,add(c,add(mul(side,ring[ids[2]].x*w),mul(up,ring[ids[2]].y*h))))
+        let e = settle(r,add(c,add(mul(side,ring[ids[3]].x*w),mul(up,ring[ids[3]].y*h))))
+        r.faces.push(Face { a: a, b: b, c: d, d: e, ca: color, cb: color, cc: color, cd: color, key: key })
+    }
+}
+
+// Two-sided cloth such as scarf tails and wings.
+priv fn cloth(mut r: Rig, a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: u32, front: f32) {
+    let p = settle(r,a)
+    let q = settle(r,b)
+    let t = settle(r,c)
+    let u = settle(r,d)
+    let key = range_to(r,mul(add(add(p,q),add(t,u)),0.25))-front
+    r.faces.push(Face { a: p, b: q, c: t, d: u, ca: color, cb: color, cc: dim(color,0.18), cd: dim(color,0.18), key: key })
+}
+
+priv fn flush(mut s: Scene, mut r: Rig) {
+    r.faces.sort_by { a,b =>
+        if a.key > b.key { .Less } else if a.key < b.key { .Greater } else { .Equal }
+    }
+    for f in r.faces { quad4(mut s,f.a,f.b,f.c,f.d,f.ca,f.cb,f.cc,f.cd) }
+}
+
+// ---------------------------------------------------------------------------
+// Cast
+// ---------------------------------------------------------------------------
+
+@derive(Copy)
+priv struct Outfit {
+    cape: u32
+    trim: u32
+    shorts: u32
+    boots: u32
+    hair: u32
+    skin: u32
+}
+
+priv fn outfit(id: u32) -> Outfit {
+    if id == 0 { Outfit { cape: 0xffffc62b, trim: 0xff128c93, shorts: 0xff27507e, boots: 0xffd9523b, hair: 0xff5b2c1d, skin: 0xffc98255 } }
+    else if id == 1 { Outfit { cape: 0xff18b8b0, trim: 0xffffe9b8, shorts: 0xff6a3f7d, boots: 0xffff8a3c, hair: 0xffe0702b, skin: 0xffffcfa5 } }
+    else if id == 2 { Outfit { cape: 0xffff5e86, trim: 0xfffff0c2, shorts: 0xff2e4c8f, boots: 0xff33b5a2, hair: 0xff2b2140, skin: 0xffe2a273 } }
+    else if id == 3 { Outfit { cape: 0xff8d63e0, trim: 0xffffd54a, shorts: 0xff24706e, boots: 0xffef5b4c, hair: 0xffefe4d0, skin: 0xff8a5337 } }
+    else if id == 4 { Outfit { cape: 0xff8ccf2f, trim: 0xff1d5f86, shorts: 0xff8a4a2d, boots: 0xffffd23f, hair: 0xff23314f, skin: 0xfff0b98a } }
+    else if id == 5 { Outfit { cape: 0xffff7a22, trim: 0xff3b2c78, shorts: 0xffefe0bd, boots: 0xff2fa36b, hair: 0xff1f1a28, skin: 0xff6e4029 } }
+    else if id == 6 { Outfit { cape: 0xff3c86f2, trim: 0xffff9ab0, shorts: 0xffb03a55, boots: 0xfffff1d6, hair: 0xffb8452f, skin: 0xffffd9b8 } }
+    else { Outfit { cape: 0xfffbf6ea, trim: 0xffe8384f, shorts: 0xff1f8a86, boots: 0xff35405f, hair: 0xffd79be8, skin: 0xffb97750 } }
+}
+
+// Joint angles in radians. Zero hangs straight down and positive swings forward.
+@derive(Copy)
+priv struct Stance {
+    left_hip: f32
+    left_knee: f32
+    right_hip: f32
+    right_knee: f32
+    left_arm: f32
+    right_arm: f32
+    elbow: f32
+    spread: f32
+}
+
+priv fn swing(from: Vec3, angle: f32, out: f32, length: f32) -> Vec3 {
+    let c = std.f32.cos(angle)*length
+    v3(from.x+std.f32.sin(out)*length,from.y-c*std.f32.cos(out),from.z+std.f32.sin(angle)*length*std.f32.cos(out))
+}
+
+priv fn leg(mut r: Rig, side: f32, hip: f32, knee: f32, thigh: u32, sock: u32, stripe: u32, boot: u32, springs: bool) {
+    let a = v3(side*0.85,4.3,0.0)
+    let b = swing(a,hip,side*0.06,1.75)
+    let c = swing(b,hip-knee,0.0,1.75)
+    tube(mut r,a,b,1.0,0.86,1.0,thigh,0.0)
+    tube(mut r,b,c,0.56,0.5,1.0,sock,0.0)
+    tube(mut r,add(b,mul(sub(c,b),0.34)),add(b,mul(sub(c,b),0.62)),0.62,0.6,1.0,stripe,0.12)
+    // The sole follows the shin so kicked-up feet show their tread.
+    let turnout = hip-knee
+    let toe = v3(0.0,std.f32.sin(turnout)*0.75,std.f32.cos(turnout)*0.75)
+    let size = if springs { 1.3f32 } else { 1.0 }
+    let color = if springs { 0xffa4f531 } else { boot }
+    let heel = add(c,v3(0.0,-0.1,0.0))
+    tube(mut r,sub(heel,mul(toe,0.55)),add(heel,mul(toe,1.35)),0.72*size,0.64*size,0.9,color,0.1)
+    ball(mut r,add(heel,mul(toe,1.4)),0.7*size,0.58*size,0.62*size,color,0.16,4)
+    let down = v3(0.0,-std.f32.cos(turnout)*0.55*size,std.f32.sin(turnout)*0.55*size)
+    tube(mut r,add(sub(heel,mul(toe,0.8)),down),add(add(heel,mul(toe,1.9)),down),0.5*size,0.46*size,0.5,0xfffffaf0,0.05)
+    if springs {
+        for i in 0..3 {
+            let q = add(heel,mul(down,1.7+i.to_f32()*0.6))
+            tube(mut r,sub(q,mul(toe,0.6)),add(q,mul(toe,1.2)),0.24,0.24,1.0,if i%2 == 0 { 0xffffffff } else { 0xff2fbf5a },0.0)
+        }
+    }
+}
+
+// Plain trousers and a buckled shoe, for the inspector.
+priv fn trouser_leg(mut r: Rig, side: f32, hip: f32, knee: f32) {
+    let a = v3(side*0.85,4.3,0.0)
+    let b = swing(a,hip,side*0.06,1.75)
+    let c = swing(b,hip-knee,0.0,1.75)
+    tube(mut r,a,b,0.69,0.66,1.2,0xff3d3560,0.0)
+    tube(mut r,b,c,0.66,0.6,1.0,0xff3d3560,0.0)
+    let toe = v3(0.0,std.f32.sin(hip-knee),std.f32.cos(hip-knee))
+    ball(mut r,add(c,mul(toe,0.5)),0.7,0.6,1.25,0xff33283f,0.1,3)
+}
+
+priv fn arm(mut r: Rig, side: f32, angle: f32, elbow: f32, spread: f32, sleeve: u32, cuff: u32, skin: u32) -> Vec3 {
+    let a = v3(side*1.35,6.7,0.0)
+    let b = swing(a,angle,side*(0.32+spread),1.45)
+    let c = swing(b,angle+elbow,side*spread*0.9,1.4)
+    tube(mut r,a,b,0.66,0.6,1.0,sleeve,0.0)
+    tube(mut r,b,c,0.54,0.44,1.0,skin,0.05)
+    tube(mut r,add(b,mul(sub(c,b),0.72)),c,0.56,0.56,1.0,cuff,0.12)
+    let hand = add(c,mul(unit(sub(c,b)),0.35))
+    ball(mut r,hand,0.55,0.55,0.55,skin,0.15,4)
+    hand
+}
+
+priv fn face(mut r: Rig, y: f32, skin: u32, brow: u32, blink: bool, cross_look: bool) {
+    let z = 1.62f32
     for j in 0..2 {
-        let dir = j.to_f32()*2.0-1.0
-        block(mut s,x+dir*2.44,y+0.93,z-1.25,0.61,1.87,1.99,ink)
-        panel(mut s,x+dir*2.47,y+1.21,z-1.31,0.54,1.33,color)
-        if !guard {
-            let a = x+dir*2.34
-            facet(mut s,v3(a,y+2.87,z-1.3),v3(a,y+4.96,z-0.5),v3(x+dir*0.65,y+3.82,z-1.3),ink)
-            facet(mut s,v3(a-dir*0.18,y+3.28,z-1.36),v3(a-dir*0.18,y+4.57,z-0.55),v3(x+dir*1.18,y+3.79,z-1.36),color)
+        let q = j.to_f32()*2.0-1.0
+        let n = unit(v3(q*0.42,0.0,1.0))
+        let c = v3(q*0.68,y+0.05,z)
+        if blink {
+            mark(mut r,c,0.4,0.09,n,INK,1.9)
+        } else {
+            mark(mut r,c,0.46,0.6,n,INK,1.9)
+            mark(mut r,add(c,v3(0.0,0.0,0.03)),0.39,0.53,n,0xffffffff,2.0)
+            mark(mut r,add(c,v3(-q*0.06,-0.04,0.06)),0.24,0.36,n,0xff3a2230,2.1)
+            mark(mut r,add(c,v3(-q*0.06+0.08,0.12,0.09)),0.09,0.12,n,0xffffffff,2.2)
         }
+        let tilt = if cross_look { -0.22f32 } else { 0.1 }
+        cloth(mut r,v3(q*0.3,y+0.72+tilt,z+0.1),v3(q*0.3,y+0.95+tilt,z+0.1),v3(q*1.1,y+0.95-tilt*0.4,z-0.12),v3(q*1.1,y+0.75-tilt*0.4,z-0.12),brow,2.1)
+        mark(mut r,v3(q*1.12,y-0.55,z-0.32),0.3,0.18,n,lerp_argb(skin,0xffff6a5a,0.45),1.9)
     }
-    plate(mut s,x,y+3.0,front-0.2,4.02,0.62,0.2,color)
-    panel(mut s,x-0.35,y+3.0,front-0.22,0.37,0.62,white)
+    ball(mut r,v3(0.0,y-0.32,1.78),0.26,0.24,0.26,lit(skin,0.12),2.0,3)
 }
 
-priv fn deck(mut s: Scene,x: f32,y: f32,z: f32,id: u32) {
-    let color = kit((id+1)%8)
-    let tail = z-7.0-std.f32.sin(28.0*s.time)
-    for i in 0..2 {
-        let a = x-1.54+3.08*i.to_f32()
-        facet(mut s,v3(a-0.8,y,z),v3(a+0.8,y,z),v3(a,y,tail-3.0),color)
-        facet(mut s,v3(a-0.45,y,z),v3(a+0.45,y,z),v3(a,y,tail),0xffddffff)
-    }
-    block(mut s,x,y,z-3.9,5.8,0.72,8.2,color)
-    floor_strip(mut s,x,y+0.73,z-3.55,5.2,z+3.85,0xff192545)
-    floor_strip(mut s,x,y+0.76,z-3.55,1.1,z+3.85,color)
-    panel(mut s,x,y+0.18,z-3.95,4.1,0.28,0xffe5ffff)
-}
-
-priv fn courier(mut s: Scene,g: Game,guard: bool) {
-    let home = s.home
-    let x = if home { 0.0f32 } else if guard { g.chaser_x } else { g.x }
-    let z = if home { 0.0f32 } else if guard { g.z-g.chaser_dist } else { g.z }
-    let base = if home { 0.0f32 } else if guard { g.chaser_y } else { g.y }
+// The map courier: a cloud of curls, goggles, rain cape, map satchel, striped socks and boots.
+priv fn courier(mut s: Scene, g: Game) {
+    let u = chase_blend(g)
+    let menu = s.home
     let state = g.motor_state
-    let board = !guard && (g.screen == SCREEN_BOARDS || (!home && g.board_t > 0.0))
-    let air = !home && !guard && (state == .Jumping || state == .Falling || state == .Pogo)
-    let flying = !home && !guard && state == .Flying
-    let tuck = !home && !guard && (state == .Rolling || state == .Diving || state == .Dead)
-    let phase = if home { 1.8*s.time } else { g.anim_phase }
-    let stride = if board || home || tuck { 0.0f32 } else if air { 0.91 } else { std.f32.sin(phase) }
-    let lean = if home { 0.22*std.f32.sin(phase*0.73) } else if !guard && g.lane_changing { (lane_center_x(g.target_lane)-x)*0.079 } else { 0.0f32 }
-    let y = base+if board { 1.13f32 } else { 0.45 }
-    let bob = if home { 0.13*std.f32.sin(phase) } else { 0.37*std.f32.abs(stride) }
-    let chest = y+bob+if tuck { 0.45f32 } else { 2.84 }
-    let head = chest+if tuck { 0.0f32 } else { 2.93 }
-    let ink = 0xff172344u32
-    let color = if guard { 0xff334c8eu32 } else { kit(g.profile.selected_char) }
-    let boots = if !home && !guard && g.sneakers_t>0.0 { 0xff80ff48u32 } else { color }
-    let scarf = if guard { 0xffffb934u32 } else { 0xff0de6e7 }
-    let shadow = if home || guard { 0.54f32 } else { g.ground_y+0.54 }
-    floor_strip(mut s,x,shadow,z-1.6,6.4,z+1.65,0x92101338)
-    if board { deck(mut s,x,base+0.5,z,g.profile.selected_board) }
-    for i in 0..2 {
-        let d = i.to_f32()*2.0-1.0
-        let a = x+(if tuck { 2.25f32 } else { 1.06 })*d
-        let lift = std.num.max(0.0f32,d*stride)*1.08
-        let foot = if tuck { z-1.3 } else { z+d*stride*1.91 }
-        block(mut s,a,y+lift,foot-0.73,1.44,1.62,1.5,ink)
-        block(mut s,a,y+1.32,z+d*stride*0.9-0.79,1.56,1.9,1.6,0xff2e416c)
-        block(mut s,a,y+lift,foot-1.26,1.8,1.01,2.56,boots)
-        panel(mut s,a,y+lift,foot-1.26,1.8,0.29,0xffe4ffff)
-        panel(mut s,a,y+lift+0.52,foot-1.26,1.07,0.19,ink)
+    let clock = g.menu_time
+    let board = g.screen == SCREEN_BOARDS || (!menu && g.board_t > 0.0)
+    let flying = !menu && state == .Flying
+    let dead = !menu && state == .Dead
+    let rolling = !menu && (state == .Rolling || state == .Diving)
+    let air = !menu && (state == .Jumping || state == .Falling || state == .Pogo)
+    let look = outfit(std.num.min(g.profile.selected_char,7u32))
+    let at = if menu { v3(0.0,0.0,0.0) } else { v3(g.x,g.y,g.z) }
+    let phase = if menu { clock*5.2 } else { g.anim_phase*2.0 }
+    let wave = std.f32.sin(phase)
+    let lift = std.f32.cos(phase)
+    let steer = if menu { 0.0f32 } else { std.num.clamp((lane_center_x(g.target_lane)-g.x)*0.035,-0.42f32,0.42f32) }
+    let facing = mix_f(3.5,0.0,u)
+    let pose = Pose { at: at, scale: 1.1, pivot: 4.0, yaw: facing+steer*0.8, tumble: 0.26*u, lean: steer }
+    let st = Stance {
+        left_hip: 0.35+1.0*wave, left_knee: 0.75-0.75*lift
+        right_hip: 0.35-1.0*wave, right_knee: 0.75+0.75*lift
+        left_arm: 0.1-1.05*wave, right_arm: 0.1+1.05*wave, elbow: 1.5, spread: 0.12
     }
-    let mid = x+lean*0.62
-    block(mut s,mid,chest,z-1.18,3.8,3.12,2.57,color)
-    plate(mut s,mid,chest,z-1.29,4.12,3.1,0.49,color)
-    panel(mut s,mid,chest,z-1.3,3.5,0.42,ink)
-    plate(mut s,mid,chest+0.52,z-1.35,2.14,2.22,0.32,ink)
-    facet(mut s,v3(mid-0.64,chest+1.41,z-1.36),v3(mid+0.17,chest+2.47,z-1.36),v3(mid+0.15,chest+1.41,z-1.36),0xffffd63a)
-    facet(mut s,v3(mid+0.64,chest+1.76,z-1.36),v3(mid-0.17,chest+0.7,z-1.36),v3(mid-0.15,chest+1.76,z-1.36),0xffffd63a)
-    for i in 0..2 {
-        let d = i.to_f32()*2.0-1.0
-        let arm = mid+d*(if air || flying { 3.25f32 } else { 2.32 })
-        let swing = if tuck { z-1.92 } else { z-d*stride*1.41 }
-        block(mut s,arm,chest+1.0,swing-0.65,1.33,1.71,1.43,color)
-        block(mut s,arm,chest+0.32,swing-0.7,1.34,0.86,1.48,ink)
-        panel(mut s,arm,chest+1.19,swing-0.71,1.31,0.31,scarf)
-        if flying {
-            let a = mid+d*1.5
-            block(mut s,a,chest,z-2.4,1.72,3.94,1.83,0xffed344f)
-            panel(mut s,a,chest,z-2.45,1.72,0.81,0xffb9eafa)
-            facet(mut s,v3(a-0.83,chest,z-2.4),v3(a+0.83,chest,z-2.4),v3(a,chest-5.0-std.f32.sin(39.0*s.time),z-4.0),0xffff8727)
-            facet(mut s,v3(a-0.55,chest,z-2.4),v3(a+0.55,chest,z-2.4),v3(a,chest-3.2,z-3.0),0xfffff896)
+    pose.at.y += 0.45+0.55*std.f32.abs(lift)*u
+    if menu || g.screen == SCREEN_ENTER_RUN && u < 0.4 {
+        // Bouncing on the spot, one hand waving.
+        let hop = std.f32.abs(wave)
+        pose.at.y = 0.45+hop*0.7
+        pose.lean = 0.05*std.f32.sin(clock*2.6)
+        st = Stance { left_hip: 0.2+0.2*(1.0-hop), left_knee: 0.15+0.5*(1.0-hop), right_hip: 0.1+0.25*(1.0-hop), right_knee: 0.2+0.5*(1.0-hop)
+            left_arm: 0.35, right_arm: 2.5, elbow: 0.7+0.45*std.f32.sin(clock*7.0), spread: 0.4 }
+    }
+    if air {
+        pose.tumble = if g.vy > 0.0 { 0.12f32 } else { 0.3 }
+        st = Stance { left_hip: 1.75, left_knee: 1.9, right_hip: 0.75, right_knee: 1.7, left_arm: 2.2, right_arm: -0.9, elbow: 0.7, spread: 0.55 }
+    }
+    if rolling {
+        let done = 1.0f32-std.num.clamp(g.roll_t/ROLL_DURATION,0.0f32,1.0f32)
+        pose.tumble = 6.2831855*done
+        pose.at.y = at.y-1.2
+        pose.lean = steer*0.4
+        st = Stance { left_hip: 2.15, left_knee: 2.35, right_hip: 2.0, right_knee: 2.3, left_arm: 1.25, right_arm: 1.25, elbow: 1.1, spread: 0.1 }
+    }
+    if board {
+        // Side-on crouch with both arms out for balance.
+        pose.yaw = if menu { 2.3f32 } else { 1.25+steer }
+        pose.tumble = 0.16
+        pose.lean = if menu { 0.0f32 } else { 0.1-steer*0.6 }
+        pose.at.y = at.y+1.6+0.25*std.f32.sin(s.time*5.0)
+        if !air {
+            st = Stance { left_hip: 0.75, left_knee: 1.25, right_hip: 0.75, right_knee: 1.25, left_arm: 0.5, right_arm: 0.2, elbow: 0.35, spread: 1.0 }
         }
     }
-    let ribbon = z-if home { 0.8f32 } else { 5.7 }
-    quad(mut s,v3(mid,head,z),v3(mid,head+0.87,z),v3(mid-4.65,head+0.9+bob*2.0,ribbon),v3(mid-3.9,head-0.12+bob*2.0,ribbon),scarf)
-    block(mut s,mid,head-0.33,z-1.64,4.16,0.68,3.1,scarf)
-    if tuck {
-        // Torso bends forward. Keep the soles and pack on the near side of the pose.
-        helmet(mut s,x+lean,head,z+2.22,color,guard)
-        block(mut s,mid,chest+0.21,z-2.1,3.63,2.8,1.9,color)
-        panel(mut s,mid,chest+0.73,z-2.14,3.6,0.65,scarf)
-        floor_strip(mut s,mid,chest+3.04,z-1.96,2.22,z-0.12,ink)
-        for i in 0..2 {
-            let dx = i.to_f32()*2.0-1.0
-            let tip = z-3.1+0.62*dx*std.f32.sin(g.roll_t*19.0)
-            block(mut s,x+1.12*dx,y,tip,1.84,1.12,1.7,boots)
-            panel(mut s,x+1.12*dx,y,tip,1.81,0.36,0xffe4ffff)
+    if flying {
+        pose.tumble = 0.85+0.06*std.f32.sin(s.time*5.0)
+        st = Stance { left_hip: -0.1+0.12*wave, left_knee: 0.5, right_hip: 0.15-0.12*wave, right_knee: 0.9, left_arm: 2.3, right_arm: -0.3, elbow: 0.4, spread: 0.45 }
+    }
+    if dead {
+        // Sat down hard, facing back toward the inspector.
+        pose.yaw = 2.7
+        pose.tumble = -0.25
+        pose.at.y = at.y-2.6
+        st = Stance { left_hip: 1.6, left_knee: 0.35, right_hip: 1.45, right_knee: 0.1, left_arm: -0.5, right_arm: -0.6, elbow: 0.1, spread: 0.5 }
+    }
+    let shadow = if menu { 0.5f32 } else { g.ground_y+0.5 }
+    let soft = std.num.clamp(1.0f32-(at.y-shadow)*0.012,0.25f32,1.0f32)
+    ground_shadow(mut s,at.x,shadow,at.z,3.9*soft)
+    if board { deck(mut s,at.x,at.y+0.7,at.z,g.profile.selected_board,steer) }
+    if flying { flight_steam(mut s,at) }
+    let r = rig_for(s,pose)
+    let springs = !menu && g.sneakers_t > 0.0
+    leg(mut r,-1.0,st.left_hip,st.left_knee,look.shorts,0xfffff6e2,look.trim,look.boots,springs)
+    leg(mut r,1.0,st.right_hip,st.right_knee,look.shorts,0xfffff6e2,look.trim,look.boots,springs)
+    ball(mut r,v3(0.0,4.4,0.0),1.5,0.95,1.2,look.shorts,0.0,4)
+    // Cape: a short flared bell with a bright hem and a row of toggles.
+    let flare = 0.18*std.f32.abs(wave)
+    tube(mut r,v3(0.0,4.35,-0.1),v3(0.0,4.95,-0.06),2.25+flare,2.1+flare*0.6,0.78,look.trim,0.1)
+    tube(mut r,v3(0.0,4.9,-0.06),v3(0.0,7.3,0.0),2.08+flare*0.6,1.05,0.8,look.cape,0.12)
+    for i in 0..2 { mark(mut r,v3(0.0,5.5+i.to_f32()*0.9,1.56-i.to_f32()*0.3),0.2,0.2,v3(0.0,0.2,1.0),0xfffff6e2,1.8) }
+    let left = arm(mut r,-1.0,st.left_arm,st.elbow,st.spread,look.cape,look.trim,look.skin)
+    let right = arm(mut r,1.0,st.right_arm,if menu { st.elbow } else { st.elbow*0.95 },st.spread,look.cape,look.trim,look.skin)
+    if flying {
+        // Twin brass bottles.
+        for j in 0..2 {
+            let q = j.to_f32()*2.0-1.0
+            tube(mut r,v3(q*0.95,4.4,-2.0),v3(q*0.95,7.0,-2.0),0.85,0.85,1.0,0xffe0a030,0.6)
+            ball(mut r,v3(q*0.95,7.1,-2.0),0.85,0.7,0.85,0xffffe08a,0.65,4)
+            tube(mut r,v3(q*0.95,3.6,-2.0),v3(q*0.95,4.4,-2.0),0.9,0.5,1.0,0xff8c5a2a,0.55)
         }
     } else {
-        helmet(mut s,x+lean,head,z,color,guard)
-    }
-    if !home && !guard && g.shield_t > 0.0 {
-        disc(mut s,x,y+5.0,z,7.6,1.0,0.0,0x2730cdff,0x4041ffff)
-        halo(mut s,x,y+5.0,z,7.6,0xace5ffff)
-    }
-}
-
-priv fn dog(mut s: Scene,g: Game) {
-    let x = g.chaser_x+5.6
-    let y = g.chaser_y+0.61+0.39*std.f32.abs(std.f32.cos(g.anim_phase))
-    let z = g.z-g.chaser_dist+1.5
-    for j in 0..2 {
-        let a = x-1.1+2.2*j.to_f32()
-        block(mut s,a,y,z,0.88,2.3,1.4,0xffc1753e)
-        block(mut s,a,y+3.1,z+2.4,1.13,2.3,1.1,0xff64334c)
-    }
-    block(mut s,x,y+1.2,z-0.8,3.2,2.4,4.4,0xffcc743d)
-    block(mut s,x,y+3.1,z+1.8,3.0,2.1,2.3,0xffde9850)
-    block(mut s,x,y+3.1,z+1.64,3.1,0.6,0.65,0xfffe4933)
-    block(mut s,x+0.54*std.f32.sin(g.anim_phase),y+2.8,z-1.31,0.76,1.85,0.9,0xffffdeb2)
-}
-
-priv fn cast_and_fx(mut s: Scene,g: Game) {
-    let home = s.home
-    if home {
-        express(mut s,20.0,42.0,18.0,77.0,1,false)
-        express(mut s,-20.0,26.0,18.0,72.0,0,false)
+        // Satchel across the back with rolled maps poking out.
+        crate_part(mut r,v3(0.25,5.35,-1.95),1.25,0.95,0.6,0xffa8623a,0.35)
+        crate_part(mut r,v3(0.25,5.75,-2.55),1.3,0.5,0.1,0xffc98050,0.75)
+        mark(mut r,v3(0.25,5.4,-2.7),0.26,0.26,v3(0.0,0.0,-1.0),0xffffd35c,1.0)
         for j in 0..2 {
-            let a = j.to_f32()*2.0-1.0
-            for i in 0..3 {
-                let b = 2.0f32-i.to_f32()
-                let offset = s.cam.yaw_sin*(17.0+8.0*b)
-                coin(mut s,offset+a*(8.8+4.7*b),2.1+3.5*b+0.38*std.f32.sin(s.time*2.4+a+b),17.0+8.0*b)
+            let q = j.to_f32()
+            let foot = v3(-0.35+q*1.1,5.9,-1.9)
+            let tip = v3(-0.85+q*2.0,7.9+q*0.3,-2.0)
+            tube(mut r,foot,tip,0.36,0.36,1.0,0xfffff1cf,0.3)
+            tube(mut r,add(foot,mul(sub(tip,foot),0.55)),add(foot,mul(sub(tip,foot),0.72)),0.42,0.42,1.0,if j == 0 { 0xffe8483f } else { 0xff2a90c8 },0.4)
+        }
+    }
+    // Scarf and its two tails.
+    tube(mut r,v3(0.0,7.05,0.0),v3(0.0,7.7,0.0),1.2,1.1,0.95,look.trim,0.35)
+    for j in 0..2 {
+        let k = j.to_f32()
+        let flap = 0.5*std.f32.sin(s.time*13.0+k*1.6)
+        let reach = if menu { 1.6f32 } else { 3.6 }
+        let drop = if menu { 1.5f32 } else { 0.2 }
+        cloth(mut r,v3(-0.5-k*0.5,7.5,-0.9),v3(-0.9-k*0.6,6.9,-0.9),v3(-1.5-k*0.8+flap,6.6-drop+flap*0.4,-0.9-reach),v3(-0.9-k*0.8+flap,7.4-drop+flap*0.4,-0.9-reach),if j == 0 { look.trim } else { lit(look.trim,0.2) },0.4)
+    }
+    let y = 9.1f32
+    ball(mut r,v3(0.0,y,0.0),1.72,1.66,1.6,look.skin,0.2,if s.home { 6 } else { 5 })
+    for j in 0..2 { ball(mut r,v3((j.to_f32()*2.0-1.0)*1.72,y-0.15,0.0),0.36,0.45,0.3,look.skin,0.3,3) }
+    face(mut r,y,look.skin,look.hair,std.f32.sin(clock*2.1) > 0.985,false)
+    if !dead { mark(mut r,v3(0.0,y-0.86,1.5),0.44,0.2,unit(v3(0.0,-0.3,1.0)),0xff7a2535,2.0) }
+    if !dead { mark(mut r,v3(0.0,y-0.78,1.56),0.36,0.08,unit(v3(0.0,-0.3,1.0)),0xffffffff,2.1) }
+    // Curls bounce a beat behind the body.
+    let bounce = 0.16*std.f32.sin(phase*2.0-0.8)
+    let curls = [
+        v3(0.0,1.75,-0.35), v3(-1.15,1.35,-0.15), v3(1.15,1.35,-0.15), v3(-1.6,0.45,-0.75)
+        v3(1.6,0.45,-0.75), v3(-0.75,1.1,-1.35), v3(0.75,1.1,-1.35), v3(0.0,0.2,-1.65)
+        v3(-1.05,-0.5,-1.25), v3(1.05,-0.5,-1.25), v3(-0.55,1.7,0.75), v3(0.6,1.72,0.72)
+    ]
+    for i in 0..12 {
+        let c = curls[i]
+        // The fringe is out of sight from behind.
+        if i >= 10 && u >= 1.0 && !rolling && !dead { continue }
+        let size = if i >= 10 { 0.66f32 } else { 0.98 }
+        ball(mut r,v3(c.x,y+c.y+bounce*(0.4+0.3*c.y),c.z),size,size,size,if i%3 == 0 { lit(look.hair,0.16) } else { look.hair },if c.z > 0.5 { 0.9 } else { 0.35 },if s.home { 4 } else { 3 })
+    }
+    // Goggles pushed up on a strap.
+    tube(mut r,v3(0.0,y+1.12,-0.1),v3(0.0,y+1.42,-0.15),1.36,1.2,0.98,look.trim,0.75)
+    for j in 0..2 {
+        let q = j.to_f32()*2.0-1.0
+        let c = v3(q*0.66,y+1.32,1.1)
+        tube(mut r,c,add(c,v3(q*0.08,0.08,0.4)),0.62,0.58,1.0,0xffd9a23a,1.9)
+        mark(mut r,add(c,v3(q*0.08,0.08,0.45)),0.46,0.46,unit(v3(q*0.15,0.15,1.0)),0xff57d3ea,2.6)
+        mark(mut r,add(c,v3(q*0.08-0.14,0.24,0.48)),0.14,0.14,unit(v3(q*0.15,0.15,1.0)),0xffffffff,2.7)
+    }
+    if menu && g.screen != SCREEN_BOARDS { let _ = right }
+    if g.screen == SCREEN_HOME {
+        // The off hand holds a folded map.
+        cloth(mut r,add(left,v3(-0.9,-0.8,0.5)),add(left,v3(-1.0,0.8,0.5)),add(left,v3(0.3,1.0,0.8)),add(left,v3(0.4,-0.6,0.8)),0xfffff1cf,1.4)
+        cloth(mut r,add(left,v3(-0.6,-0.4,0.55)),add(left,v3(-0.5,-0.2,0.55)),add(left,v3(0.1,0.6,0.8)),add(left,v3(0.1,0.4,0.8)),0xffe8483f,1.5)
+    }
+    flush(mut s,mut r)
+    if !menu { auras(mut s,g,at) }
+}
+
+priv fn ground_shadow(mut s: Scene, x: f32, y: f32, z: f32, r: f32) {
+    let hub = v3(x,y,z)
+    let b = v3(x+r,y,z)
+    for j in 1..=12 {
+        let t = j.to_f32()*0.5235988
+        let c = v3(x+r*std.f32.cos(t),y,z+r*0.8*std.f32.sin(t))
+        facet3(mut s,hub,b,c,0x8a2a1e4a,0x382a1e4a,0x382a1e4a)
+        b = c
+    }
+}
+
+// Clear shield sphere: a disc square to the chase camera with a bright rim and one highlight.
+priv fn bubble(mut s: Scene, c: Vec3, r: f32) {
+    let last = v3(c.x+r,c.y,c.z)
+    for i in 1..=20 {
+        let a = i.to_f32()*0.31415927
+        let up = std.f32.sin(a)
+        let next = v3(c.x+r*std.f32.cos(a),c.y+r*up*0.82,c.z+r*up*0.57)
+        facet3(mut s,c,last,next,0x0880f4ff,0x5a59dcff,0x5a59dcff)
+        quad(mut s,last,next,add(c,mul(sub(next,c),0.94)),add(c,mul(sub(last,c),0.94)),0xd0e6ffff)
+        last = next
+    }
+    disc(mut s,c.x-r*0.45,c.y+r*0.42,c.z+r*0.25,1.0,1.4,0.0,0xb0ffffff,0xb0ffffff)
+}
+
+priv fn auras(mut s: Scene, g: Game, at: Vec3) {
+    let x = at.x
+    let y = at.y+6.0
+    let z = at.z
+    if g.shield_t > 0.0 {
+        bubble(mut s,v3(x,y,z-1.0),8.4)
+    }
+    if g.double_score_t > 0.0 {
+        for i in 0..8 {
+            let a = s.time*2.4+i.to_f32()*0.7853982
+            let r = 0.55f32+0.35*std.f32.sin(s.time*9.0+i.to_f32()*2.0)
+            let c = v3(x+6.2*std.f32.cos(a),y+2.0+4.6*std.f32.sin(a*1.3),z-2.0+3.0*std.f32.sin(a))
+            facet(mut s,v3(c.x-r*0.4,c.y,c.z),v3(c.x+r*0.4,c.y,c.z),v3(c.x,c.y+r*2.0,c.z),0xfffff3a0)
+            facet(mut s,v3(c.x-r*0.4,c.y,c.z),v3(c.x+r*0.4,c.y,c.z),v3(c.x,c.y-r*2.0,c.z),0xffffd23a)
+            facet(mut s,v3(c.x,c.y-r*0.4,c.z),v3(c.x,c.y+r*0.4,c.z),v3(c.x+r*1.6,c.y,c.z),0xffffe66b)
+            facet(mut s,v3(c.x,c.y-r*0.4,c.z),v3(c.x,c.y+r*0.4,c.z),v3(c.x-r*1.6,c.y,c.z),0xffffe66b)
+        }
+    }
+    if g.magnet_t > 0.0 {
+        for i in 0..3 {
+            let t = s.time*1.3+i.to_f32()/3.0
+            let k = t-std.f32.floor(t)
+            let r = 5.0f32+k*6.0
+            let fade = ((1.0f32-k)*200.0).to_u32() << 24u32
+            for j in 0..2 {
+                let q = j.to_f32()*2.0-1.0
+                let last = v3(x+q*r*0.55,y-r*0.84,z)
+                for n in 1..=5 {
+                    let a = -1.0f32+n.to_f32()*0.4
+                    let next = v3(x+q*r*std.f32.cos(a),y+r*std.f32.sin(a),z)
+                    quad(mut s,last,next,v3(next.x+q*0.5,next.y,z),v3(last.x+q*0.5,last.y,z),fade | (if j == 0 { 0xff5a4f } else { 0x3fa8ff }))
+                    last = next
+                }
             }
         }
     }
-    s.limit = 3500
-    if !home && g.grounded && g.motor_state == .Running && g.board_t <= 0.0 {
-        for i in 0..5 {
-            let age = s.time*3.2+i.to_f32()*0.2
-            let t = age-std.f32.floor(age)
-            let x = g.x+2.0*std.f32.sin(4.0*i.to_f32())
-            let y = g.y+0.7+1.9*t
-            let z = g.z-2.0-t*9.0
-            let r = (1.0f32-t)*0.6
-            facet(mut s,v3(x-r,y,z),v3(x+r,y,z),v3(x,y+r*1.4,z),0x8addebff)
+}
+
+priv fn flight_steam(mut s: Scene, at: Vec3) {
+    for i in 0..9 {
+        let t = s.time*2.6+i.to_f32()/9.0
+        let k = t-std.f32.floor(t)
+        let q = if i%2 == 0 { -1.0f32 } else { 1.0 }
+        let c = if i%3 == 0 { 0xffffb14a } else if i%3 == 1 { 0xff7fe9e2 } else { 0xffffffff }
+        let fade = ((1.0f32-k)*220.0).to_u32() << 24u32
+        disc_fade(mut s,at.x+q*(1.2+k),at.y+3.0-k*9.0,at.z-4.0-k*7.0,1.4+k*3.4,(c & 0xffffff) | fade,c & 0xffffff)
+    }
+}
+
+// Hoverboard: a pointed deck with sail stripes, two lift rings and a glowing wake.
+priv fn deck(mut s: Scene,x: f32,y: f32,z: f32,id: u32,steer: f32) {
+    let look = outfit((id+2)%8)
+    let hover = 0.25*std.f32.sin(s.time*5.0)
+    let glow = if id%2 == 0 { 0x4fe8ff } else { 0xffd23a }
+    let tail = z-13.0-1.5*std.f32.sin(28.0*s.time)
+    for i in 0..2 {
+        let a = x+(i.to_f32()*2.0-1.0)*1.9
+        quad4(mut s,v3(a-1.0,y,z-4.5),v3(a+1.0,y,z-4.5),v3(a+0.2,y-0.2,tail),v3(a-0.2,y-0.2,tail),glow | 0xe0000000,glow | 0xe0000000,glow,glow)
+    }
+    disc_floor(mut s,x,y-0.6,z+3.4,2.4,glow)
+    disc_floor(mut s,x,y-0.6,z-3.4,2.4,glow)
+    let r = rig_for(s,Pose { at: v3(x,y+hover,z), scale: 1.0, pivot: 0.0, yaw: 0.0, tumble: -0.07, lean: steer*0.7 })
+    crate_part(mut r,v3(0.0,0.35,0.0),2.6,0.4,5.0,look.cape,0.0)
+    tube(mut r,v3(0.0,0.35,4.8),v3(0.0,0.75,7.2),2.6,0.3,0.16,look.cape,0.1)
+    tube(mut r,v3(0.0,0.35,-4.8),v3(0.0,0.7,-6.4),2.6,1.2,0.16,look.cape,0.1)
+    for i in 0..3 {
+        let a = -3.4+i.to_f32()*2.8
+        cloth(mut r,v3(-2.5,0.8,a),v3(-2.5,0.8,a+1.1),v3(2.5,0.8,a+2.3),v3(2.5,0.8,a+1.2),if i%2 == 0 { look.trim } else { 0xfffff6e2 },3.0)
+    }
+    flush(mut s,mut r)
+}
+
+priv fn disc_floor(mut s: Scene, x: f32, y: f32, z: f32, r: f32, glow: u32) {
+    let hub = v3(x,y,z)
+    let b = v3(x+r,y,z)
+    for j in 1..=10 {
+        let t = j.to_f32()*0.62831855
+        let c = v3(x+r*std.f32.cos(t),y,z+r*std.f32.sin(t))
+        facet3(mut s,hub,b,c,glow | 0xff000000,glow | 0x30000000,glow | 0x30000000)
+        b = c
+    }
+}
+
+priv fn chasers_out(g: Game) -> bool {
+    if g.screen == SCREEN_HOME || g.screen == SCREEN_ENTER_RUN || g.motor_state == .Dead { return true }
+    if g.screen >= SCREEN_SHOP || g.motor_state == .Flying { return false }
+    g.stumble_t > 0.0 || g.elapsed_run_time < 4.5
+}
+
+// Where the inspector stands: watching from the yard on the home screen, then at the runner's heels.
+priv fn inspector_spot(g: Game) -> Vec3 {
+    let u = chase_blend(g)
+    let late = std.num.clamp((g.elapsed_run_time.to_f32()-3.3)/1.2,0.0f32,1.0f32)
+    let gap = if g.motor_state == .Dead { 1.0f32 }
+        else if g.stumble_t > 0.0 { 2.5+(g.chaser_dist-CHASER_MIN_DIST)*0.2 }
+        else { 3.0+(g.chaser_dist-CHASER_MIN_DIST)*0.1+late*20.0 }
+    // Stay on the outside of a lane change so the courier is never covered.
+    let behind = v3(std.num.max(g.chaser_x,g.x)+7.6,g.chaser_y,g.z-gap)
+    v3(mix_f(9.5,behind.x,u),mix_f(0.0,behind.y,u),mix_f(16.0,behind.z,u))
+}
+
+// The line inspector: tall and lanky, in a long plum coat and pillbox hat, swinging a brass lantern.
+priv fn inspector(mut s: Scene, g: Game, at: Vec3) {
+    let u = chase_blend(g)
+    let caught = g.motor_state == .Dead
+    let still = u < 0.5 || caught
+    let phase = g.anim_phase*2.0+1.1
+    let wave = if still { 0.0f32 } else { std.f32.sin(phase) }
+    let lift = if still { 1.0f32 } else { std.f32.cos(phase) }
+    let coat = 0xff7a2f63u32
+    let brass = 0xffffcf4au32
+    let skin = 0xffe8b088u32
+    let grey = 0xffd9dbe6u32
+    let yaw = if caught { -0.5f32 } else { mix_f(3.6,0.0,u) }
+    let r = rig_for(s,Pose { at: v3(at.x,at.y+0.4+0.5*std.f32.abs(1.0-std.f32.abs(lift)),at.z), scale: 1.22, pivot: 4.0, yaw: yaw, tumble: if still { 0.02f32 } else { 0.24 }, lean: 0.0 })
+    ground_shadow(mut s,at.x,at.y+0.5,at.z,4.2)
+    trouser_leg(mut r,-1.0,0.2+0.95*wave,0.7-0.7*lift)
+    trouser_leg(mut r,1.0,0.2-0.95*wave,if still { 0.0f32 } else { 0.7+0.7*lift })
+    // Long coat, split into skirt, belt and chest.
+    tube(mut r,v3(0.0,2.6,-0.15),v3(0.0,5.1,0.0),1.95,1.4,0.82,coat,0.15)
+    tube(mut r,v3(0.0,5.0,0.0),v3(0.0,5.45,0.0),1.5,1.5,0.84,0xff33283f,0.3)
+    tube(mut r,v3(0.0,5.4,0.0),v3(0.0,7.9,0.0),1.42,1.3,0.8,coat,0.15)
+    for i in 0..3 { mark(mut r,v3(0.45,5.9+i.to_f32()*0.7,1.3),0.17,0.17,v3(0.0,0.0,1.0),brass,1.6) }
+    let _ = arm(mut r,-1.0,if caught { 2.0f32 } else { -0.1-0.9*wave },if caught { 0.3f32 } else { 1.3 },0.15,coat,brass,skin)
+    let hand = arm(mut r,1.0,if caught { 1.5f32 } else { 0.9+0.35*wave },0.6,0.3,coat,brass,skin)
+    let glass = add(hand,v3(0.0,-1.5,0.15*wave))
+    tube(mut r,add(hand,v3(0.0,-0.8,0.0)),hand,0.1,0.1,1.0,brass,0.3)
+    tube(mut r,add(glass,v3(0.0,-0.75,0.0)),add(glass,v3(0.0,0.6,0.0)),0.62,0.55,1.0,0xfffff2a0,0.3)
+    tube(mut r,add(glass,v3(0.0,0.55,0.0)),add(glass,v3(0.0,0.95,0.0)),0.75,0.2,1.0,brass,0.4)
+    tube(mut r,add(glass,v3(0.0,-1.05,0.0)),add(glass,v3(0.0,-0.7,0.0)),0.75,0.75,1.0,brass,0.35)
+    let y = 9.7f32
+    tube(mut r,v3(0.0,7.8,0.0),v3(0.0,8.6,0.0),0.6,0.6,1.0,skin,0.1)
+    ball(mut r,v3(0.0,y,0.0),1.3,1.6,1.3,skin,0.2,5)
+    ball(mut r,v3(0.0,y-0.2,-1.35),0.85,0.8,0.7,grey,0.4,3)
+    ball(mut r,v3(0.0,y+0.3,-0.45),1.42,1.15,1.15,grey,0.25,4)
+    // Long pointed nose and round spectacles.
+    tube(mut r,v3(0.0,y-0.1,1.1),v3(0.0,y-0.3,2.3),0.34,0.12,1.0,lit(skin,0.1),2.2)
+    for j in 0..2 {
+        let q = j.to_f32()*2.0-1.0
+        let c = v3(q*0.55,y+0.2,1.32)
+        let n = unit(v3(q*0.3,0.0,1.0))
+        mark(mut r,c,0.52,0.52,n,brass,1.6)
+        mark(mut r,add(c,v3(0.0,0.0,0.03)),0.4,0.4,n,0xffffffff,1.7)
+        mark(mut r,add(c,v3(-q*0.08,-0.05,0.06)),0.15,0.2,n,0xff3a2230,1.8)
+        cloth(mut r,v3(q*0.1,y+0.62,1.4),v3(q*0.1,y+0.85,1.4),v3(q*1.0,y+1.15,1.1),v3(q*1.0,y+0.95,1.1),grey,1.9)
+    }
+    mark(mut r,v3(0.0,y-0.85,1.12),0.36,0.12,unit(v3(0.0,-0.3,1.0)),0xff7a2535,1.6)
+    tube(mut r,v3(0.0,y+1.05,-0.1),v3(0.0,y+1.4,-0.1),1.3,1.3,1.0,brass,0.6)
+    tube(mut r,v3(0.0,y+1.35,-0.1),v3(0.0,y+2.5,-0.1),1.24,1.34,1.0,coat,0.6)
+    ball(mut r,v3(0.0,y+2.65,-0.1),0.28,0.28,0.28,brass,0.7,3)
+    flush(mut s,mut r)
+    let lamp = settle(r,glass)
+    disc_fade(mut s,lamp.x,lamp.y,lamp.z-0.6,3.0,0x90fff0a0,0x00ffd75e)
+}
+
+// The inspector's pelican, flapping along with its bill open.
+priv fn pelican(mut s: Scene, g: Game, at: Vec3) {
+    let u = chase_blend(g)
+    let still = u < 0.5 || g.motor_state == .Dead
+    let phase = g.anim_phase*2.0
+    let flap = if still { 0.2f32 } else { std.f32.sin(phase*1.5) }
+    let hop = if still { 0.0f32 } else { 0.9*std.f32.abs(std.f32.sin(phase)) }
+    let white = 0xfffffaf2u32
+    let bill = 0xffffa02eu32
+    let x = at.x+mix_f(5.0,-15.0,u)
+    let z = at.z+1.0
+    ground_shadow(mut s,x,at.y+0.5,z,2.8)
+    let r = rig_for(s,Pose { at: v3(x,at.y+0.4+hop,z), scale: 1.15, pivot: 2.0, yaw: if g.motor_state == .Dead { 0.9f32 } else { mix_f(3.9,0.0,u) }, tumble: if still { 0.0f32 } else { 0.18 }, lean: 0.06*flap })
+    for j in 0..2 {
+        let q = j.to_f32()*2.0-1.0
+        let step = if still { 0.0f32 } else { q*std.f32.sin(phase)*0.8 }
+        tube(mut r,v3(q*0.6,1.6,0.0),v3(q*0.6,0.2,step),0.2,0.2,1.0,bill,0.0)
+        ball(mut r,v3(q*0.6,0.15,step+0.4),0.5,0.18,0.7,bill,0.0,3)
+        let tip = 2.9+flap*1.7
+        cloth(mut r,v3(q*1.0,3.4,0.9),v3(q*1.0,3.0,-1.1),v3(q*3.6,tip-0.3,-1.5),v3(q*3.9,tip+0.2,0.3),white,0.5)
+        cloth(mut r,v3(q*2.7,mix_f(3.2,tip,0.7),0.6),v3(q*2.6,mix_f(3.0,tip,0.7),-1.35),v3(q*3.7,tip-0.35,-1.7),v3(q*4.0,tip+0.2,0.3),0xff4a4a66,0.7)
+    }
+    ball(mut r,v3(0.0,2.7,-0.2),1.35,1.25,1.8,white,0.0,4)
+    ball(mut r,v3(0.0,2.9,-2.0),0.6,0.35,0.7,0xff4a4a66,0.1,3)
+    tube(mut r,v3(0.0,3.2,1.1),v3(0.0,5.0,1.4),0.62,0.5,1.0,white,0.1)
+    ball(mut r,v3(0.0,5.3,1.5),0.78,0.74,0.85,white,0.2,4)
+    ball(mut r,v3(0.0,6.0,1.0),0.3,0.45,0.5,0xffffd35c,0.3,3)
+    let gape = if still { 0.15f32 } else { 0.35+0.3*std.f32.abs(flap) }
+    tube(mut r,v3(0.0,5.3,2.1),v3(0.0,5.1,5.0),0.46,0.16,0.5,bill,0.4)
+    tube(mut r,v3(0.0,4.9,2.0),v3(0.0,4.9-gape,4.7),0.62,0.14,0.9,0xffffc65c,0.3)
+    for j in 0..2 {
+        let q = j.to_f32()*2.0-1.0
+        mark(mut r,v3(q*0.72,5.5,1.85),0.2,0.24,unit(v3(q,0.1,0.5)),INK,1.2)
+    }
+    tube(mut r,v3(0.0,4.0,1.25),v3(0.0,4.4,1.3),0.72,0.7,1.0,0xff7a2f63,0.3)
+    flush(mut s,mut r)
+}
+
+// ---------------------------------------------------------------------------
+// Painter order
+// ---------------------------------------------------------------------------
+
+priv const DRAW_OBSTACLE: u32 = 0
+priv const DRAW_COIN: u32 = 1
+priv const DRAW_PICKUP: u32 = 2
+priv const DRAW_GANTRY: u32 = 3
+priv const DRAW_COURIER: u32 = 4
+priv const DRAW_INSPECTOR: u32 = 5
+priv const DRAW_PELICAN: u32 = 6
+priv const DRAW_SIDING: u32 = 7
+
+// Far slots first; inside a slot the outer lanes first; inside a lane far things first.
+@derive(Copy)
+priv struct DrawItem {
+    slot: f32
+    side: f32
+    depth: f32
+    pool: u32
+    index: u64
+    from: f32
+    to: f32
+}
+
+priv fn queue(mut list: Vec<DrawItem>, s: Scene, pool: u32, index: u64, x: f32, z: f32) {
+    let lane = std.f32.floor(x/LANE_WIDTH+0.5)*LANE_WIDTH
+    list.push(DrawItem {
+        slot: std.f32.floor(z/SLOT), side: std.f32.abs(lane-s.cam.eye.x), depth: z
+        pool: pool, index: index, from: z, to: z
+    })
+}
+
+priv fn queue_long(mut list: Vec<DrawItem>, s: Scene, pool: u32, index: u64, x: f32, z: f32, end: f32) {
+    let first = std.num.max(std.f32.floor(z/SLOT),std.f32.floor(s.cam.eye.z/SLOT))
+    let last = std.num.min(end,s.cam.eye.z+s.colors.end)
+    for i in 0..60 {
+        let slot = first+i.to_f32()
+        let a = std.num.max(z,slot*SLOT)
+        let b = std.num.min(end,(slot+1.0)*SLOT)
+        if a >= last { break }
+        if b-a < 0.01 { continue }
+        list.push(DrawItem { slot: slot, side: std.f32.abs(x-s.cam.eye.x), depth: b, pool: pool, index: index, from: a, to: b })
+    }
+}
+
+priv fn action(mut s: Scene,g: Game) {
+    let list: Vec<DrawItem> = []
+    let near = s.cam.eye.z
+    let far = near+s.colors.end
+    if !s.home {
+        for i in 0..g.obstacles.len() {
+            let o = g.obstacles[i]
+            if !o.active || o.z+o.length <= near || o.z >= far { continue }
+            if long_body(o.kind) { queue_long(mut list,s,DRAW_OBSTACLE,i,o.x,o.z,o.z+o.length) }
+            // A prop the courier has cleared would only block the lens.
+            else if o.z+o.length > g.z-5.0 { queue(mut list,s,DRAW_OBSTACLE,i,o.x,o.z) }
+        }
+        for i in 0..g.coins.len() {
+            let c = g.coins[i]
+            if !c.collected && c.z > g.z-5.0 && c.z < far { queue(mut list,s,DRAW_COIN,i,c.x,c.z) }
+        }
+        for i in 0..g.pickups.len() {
+            let p = g.pickups[i]
+            if !p.collected && p.z > near+3.0 && p.z < far { queue(mut list,s,DRAW_PICKUP,i,p.x,p.z) }
         }
     }
-    courier(mut s,g,false)
-    if home { return }
-    if g.motor_state == .Dead || (g.chaser_dist < 25.0 && (g.stumble_t>0.0 || g.elapsed_run_time<3.0)) {
-        courier(mut s,g,true)
-        dog(mut s,g)
+    let start = std.f32.floor(near/192.0)*192.0
+    for i in 0..6 {
+        let z = start+i.to_f32()*192.0
+        if z > near && z < far {
+            list.push(DrawItem { slot: std.f32.floor(z/SLOT), side: 0.0, depth: z, pool: DRAW_GANTRY, index: 0, from: z, to: z })
+        }
     }
+    if s.siding {
+        queue_long(mut list,s,DRAW_SIDING,0,-46.0,22.0,118.0)
+        queue_long(mut list,s,DRAW_SIDING,1,46.0,34.0,138.0)
+    }
+    let runner = if s.home { v3(0.0,0.0,0.0) } else { v3(g.x,g.y,g.z) }
+    queue(mut list,s,DRAW_COURIER,0,runner.x,runner.z)
+    let spot = inspector_spot(g)
+    if chasers_out(g) {
+        queue(mut list,s,DRAW_INSPECTOR,0,spot.x,spot.z)
+        queue(mut list,s,DRAW_PELICAN,0,spot.x-15.0*chase_blend(g),spot.z+0.5)
+    }
+    list.sort_by { a,b =>
+        if a.slot > b.slot { .Less } else if a.slot < b.slot { .Greater }
+        else if a.side > b.side { .Less } else if a.side < b.side { .Greater }
+        else if a.depth > b.depth { .Less } else if a.depth < b.depth { .Greater } else { .Equal }
+    }
+    let cap = MAX_TRIS-COURIER_TRIS-(if chasers_out(g) { CHASER_TRIS } else { 0 })
+    let room = cap-std.num.min(cap,s.batch.len())
+    s.detail = std.num.clamp(room.to_f32()/(std.num.max(1u64,list.len()).to_f32()*40.0),0.2f32,1.0f32)
+    for item in list {
+        let i = item.index
+        if s.limit < MAX_TRIS { s.limit = if item.depth-near > NEAR_RANGE { cap-NEAR_TRIS } else { cap } }
+        if item.pool == DRAW_OBSTACLE { obstacle(mut s,g.obstacles[i],item.from,item.to) }
+        else if item.pool == DRAW_COIN {
+            let c = g.coins[i]
+            coin(mut s,c.x,c.y,c.z)
+        }
+        else if item.pool == DRAW_PICKUP { pickup(mut s,g.pickups[i],g.profile) }
+        else if item.pool == DRAW_GANTRY { gantry(mut s,item.from) }
+        else if item.pool == DRAW_SIDING {
+            let x = if i == 0 { -46.0f32 } else { 46.0 }
+            let nose = if i == 0 { 22.0f32 } else { 34.0 }
+            let paint = livery(i.to_u32(),false)
+            tram_slice(mut s,x,nose,18.0,item.from,item.to,paint)
+            if item.from <= nose { tram_nose(mut s,x,nose,18.0,paint,false) }
+        } else {
+            // Nothing but the last few units of track is painted after the first cast member.
+            s.limit = MAX_TRIS
+            if item.pool == DRAW_COURIER {
+                dust(mut s,g)
+                courier(mut s,g)
+            }
+            else if item.pool == DRAW_INSPECTOR { inspector(mut s,g,spot) }
+            else { pelican(mut s,g,spot) }
+        }
+    }
+    s.limit = MAX_TRIS
+}
+
+priv fn dust(mut s: Scene, g: Game) {
+    if s.home || !g.grounded || g.board_t > 0.0 { return }
+    let rolling = g.motor_state == .Rolling
+    if g.motor_state != .Running && !rolling { return }
+    let n = if rolling { 9u32 } else { 5 }
+    for i in 0..n {
+        let age = s.time*3.2+i.to_f32()/n.to_f32()
+        let t = age-std.f32.floor(age)
+        let r = (if rolling { 1.0f32 } else { 0.55 })*(0.7+t)
+        let fade = ((1.0f32-t)*190.0).to_u32() << 24u32
+        disc_fade(mut s,g.x+3.0*std.f32.sin(4.0*i.to_f32()),g.y+0.9+2.2*t,g.z-2.0-t*8.0,r,fade | 0xfff3dc,0x00fff3dc)
+    }
+}
+
+priv fn overlays(mut s: Scene,g: Game) {
+    if s.home { return }
     if g.coin_pitch_timer > 0.28 {
         let age = 0.6f32-g.coin_pitch_timer
         for i in 0..6 {
@@ -882,7 +1969,7 @@ priv fn cast_and_fx(mut s: Scene,g: Game) {
         }
     }
     for p in g.particles {
-        if p.life <= 0.0 || p.z<s.cam.eye.z+3.0 { continue }
+        if p.life <= 0.0 { continue }
         let r = p.size*std.num.clamp(p.life/std.num.max(p.max_life,0.001),0.0,1.0)
         let a = v3(p.x-r,p.y,p.z)
         let b = v3(p.x+r,p.y,p.z)
@@ -890,18 +1977,20 @@ priv fn cast_and_fx(mut s: Scene,g: Game) {
         facet(mut s,b,a,v3(p.x,p.y-r*1.56,p.z-r),lerp_argb(p.color,0xffffffff,0.44))
     }
     let h = s.h
-    if g.stumble_t>0.0 {
-        for i in 0..3 {
-            let a = s.time*8.0+i.to_f32()*2.094
-            let x = g.x+3.7*std.f32.sin(a)
-            let z = g.z+3.7*std.f32.cos(a)
-            disc(mut s,x,g.y+11.6,z,0.62,1.0,0.0,0xffffae29,0xffffe83b)
+    if g.stumble_t > 0.0 || g.motor_state == .Dead {
+        for i in 0..4 {
+            let a = s.time*6.0+i.to_f32()*1.5707963
+            let c = v3(g.x+3.6*std.f32.sin(a),g.y+(if g.motor_state == .Dead { 11.5f32 } else { 15.0 }),g.z+3.6*std.f32.cos(a))
+            disc(mut s,c.x,c.y,c.z,0.7,1.0,0.0,0xffffae29,0xfffff3a0)
         }
-        screen_band(mut s,0.0,h,0x2bff1333,0x09ff1122)
+    }
+    if g.stumble_t > 0.0 {
+        // Warm edge flash rather than a full-screen tint.
+        screen_band(mut s,0.0,h*0.12,0x50ff4a2e,0x00ff4a2e)
+        screen_band(mut s,h*0.88,h,0x00ff4a2e,0x50ff4a2e)
     }
     if g.flash_t > 0.0 { screen_band(mut s,0.0,h,0x48ffffff,0x66ffffff) }
 }
-
 
 test "rail renderer emits finite batches for every district without advancing simulation" {
     let g = Game {}
@@ -914,7 +2003,7 @@ test "rail renderer emits finite batches for every district without advancing si
             g.viewport_h = 844.0
             let before = sim_hash(g)
             render_frame(mut g)
-            assert g.tris.len() > 600u64 && g.tris.len() <= 3500u64
+            assert g.tris.len() > 600u64 && g.tris.len() <= 6500u64
             assert before == sim_hash(g)
             for tri in g.tris {
                 assert tri.flags == TRI_SHARP_ALL
@@ -943,6 +2032,6 @@ test "rail renderer draws every pickup and board in a busy frame" {
         g.profile.selected_char = i
         g.profile.word_streak = i
         render_frame(mut g)
-        assert g.tris.len() > 600u64 && g.tris.len() < 3500u64
+        assert g.tris.len() > 600u64 && g.tris.len() < 6500u64
     }
 }

@@ -35,6 +35,7 @@ pub fn start_run(mut g: Game, seed: u64) {
     g.motor_state = MotorState.Running
     apply_district_bend(mut g)
     fill_track(mut g)
+    emit_audio(mut g, SFX_STUMBLE, 2u32, 0.9f32)
 }
 
 // Cues raised between frames would be lost when step() clears the list, because hosts read it
@@ -105,6 +106,7 @@ pub fn tick(mut g: Game) {
         step_playing(mut g, dt)
     } else if g.screen == SCREEN_ENTER_RUN {
         g.enter_run_t -= dt
+        g.anim_phase += dt * 10.0f32
         if g.enter_run_t <= 0.0f32 {
             g.enter_run_t = 0.0f32
             g.screen = SCREEN_PLAYING

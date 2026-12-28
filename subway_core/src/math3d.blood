@@ -61,18 +61,63 @@ pub struct RailCamera {
     pub yaw_cos: f32
     pub pitch_sin: f32
     pub pitch_cos: f32
+    // Banking, applied around the optical center.
+    pub roll_sin: f32 = 0.0
+    pub roll_cos: f32 = 1.0
+}
+
+// Geometry nearer than this is cut away before the perspective divide.
+pub const NEAR_DEPTH: f32 = 2.0f32
+
+// A bent world point in camera axes, before the divide. `fog` is the unrotated forward distance.
+@derive(Copy)
+pub struct RailPoint {
+    pub side: f32
+    pub drop: f32
+    pub depth: f32
+    pub fog: f32
+}
+
+// Points behind the eye keep their true distance, so clipped edges stay straight.
+pub fn rail_view(c: RailCamera, p: Vec3) -> RailPoint {
+    let d = p.z - c.eye.z
+    let ahead = std.num.max(0.0f32, d)
+    let dx = p.x - c.eye.x + c.bend_x * ahead * ahead
+    let dy = c.eye.y - p.y - c.bend_y * ahead * ahead
+    let forward = d * c.yaw_cos + dx * c.yaw_sin
+    RailPoint {
+        side: dx * c.yaw_cos - d * c.yaw_sin
+        drop: dy * c.pitch_cos - forward * c.pitch_sin
+        depth: forward * c.pitch_cos + dy * c.pitch_sin
+        fog: ahead
+    }
+}
+
+// Pixel x, pixel y and fog distance.
+pub fn rail_screen(c: RailCamera, p: RailPoint) -> Vec3 {
+    let scale = c.focus / std.num.max(1.0f32, p.depth)
+    let x = p.side * scale
+    let y = p.drop * scale
+    v3(c.center_x + x * c.roll_cos - y * c.roll_sin, c.center_y + x * c.roll_sin + y * c.roll_cos, p.fog)
+}
+
+// How far along a..b the near plane lies. The ends must be on opposite sides of it.
+pub fn near_cut(a: RailPoint, b: RailPoint) -> f32 {
+    std.num.clamp((NEAR_DEPTH - a.depth) / (b.depth - a.depth), 0.0f32, 1.0f32)
+}
+
+pub fn mix_rail(a: RailPoint, b: RailPoint, t: f32) -> RailPoint {
+    RailPoint {
+        side: a.side + (b.side - a.side) * t
+        drop: a.drop + (b.drop - a.drop) * t
+        depth: a.depth + (b.depth - a.depth) * t
+        fog: a.fog + (b.fog - a.fog) * t
+    }
 }
 
 // Return pixel x, pixel y and unrotated forward distance for atmospheric fog.
 pub fn project_rail(c: RailCamera, p: Vec3) -> Vec3 {
-    let d = std.num.max(0.0f32, p.z - c.eye.z)
-    let dx = p.x - c.eye.x + c.bend_x * d * d
-    let dy = c.eye.y - p.y - c.bend_y * d * d
-    let side = dx * c.yaw_cos - d * c.yaw_sin
-    let forward = d * c.yaw_cos + dx * c.yaw_sin
-    let depth = forward * c.pitch_cos + dy * c.pitch_sin
-    let scale = c.focus / std.num.max(1.0f32, depth)
-    v3(c.center_x + side * scale, c.center_y + (dy * c.pitch_cos - forward * c.pitch_sin) * scale, d)
+    rail_screen(c, rail_view(c, v3(p.x, p.y, std.num.max(p.z, c.eye.z))))
 }
 
 test "rail projection bends only in front of the camera and blends alpha" {
@@ -86,4 +131,18 @@ test "rail projection bends only in front of the camera and blends alpha" {
     let back = project_rail(cam,v3(1.0,2.0,1.0))
     assert back.z == 0.0 && back.x == 40.0 && back.y == 50.0
     assert lerp_argb(0xff00ff00,0x00ff00ff,0.5) == 0x7f7f7f7f
+}
+
+test "near plane cut lands on the plane and keeps the edge straight" {
+    let cam = RailCamera {
+        eye: v3(0.0,10.0,0.0), bend_x: 0.0, bend_y: 0.0
+        focus: 100.0, center_x: 0.0, center_y: 0.0
+        yaw_sin: 0.0, yaw_cos: 1.0, pitch_sin: 0.0, pitch_cos: 1.0
+    }
+    let a = rail_view(cam,v3(4.0,0.0,-30.0))
+    let b = rail_view(cam,v3(4.0,0.0,50.0))
+    assert a.depth < NEAR_DEPTH && b.depth > NEAR_DEPTH
+    let cut = mix_rail(a,b,near_cut(a,b))
+    assert std.f32.abs(cut.depth - NEAR_DEPTH) < 0.001
+    assert cut.side == 4.0 && cut.drop == 10.0
 }
